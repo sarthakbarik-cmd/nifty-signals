@@ -218,9 +218,9 @@ function levelRows(lv) {
   // kind: res = resistance, sup = support, piv = pivot/CPR, ref = previous-day reference
   const rows = [
     ["R2", lv.R2, "res", "Resistance 2"], ["R1", lv.R1, "res", "Resistance 1"],
-    ["PDH", lv.PDH, "ref", "Prev day high"],
+    ["PDH", lv.PDH, "ref", "Previous day high"],
     ["TC", lv.TC, "piv", "CPR top"], ["P", lv.P, "piv", "Pivot"], ["BC", lv.BC, "piv", "CPR bottom"],
-    ["PDC", lv.PDC, "ref", "Prev day close"], ["PDL", lv.PDL, "ref", "Prev day low"],
+    ["PDC", lv.PDC, "ref", "Previous day close"], ["PDL", lv.PDL, "ref", "Previous day low"],
     ["S1", lv.S1, "sup", "Support 1"], ["S2", lv.S2, "sup", "Support 2"],
   ];
   if (lv.maxCallOI != null) rows.push(["Call OI", lv.maxCallOI, "res", "Max call OI strike"]);
@@ -232,8 +232,8 @@ function renderLevels(lv, inst) {
   const isToday = lv.date === istToday();
   const nt = lv.no_trade;
   const ladder = levelRows(lv).map(([k, v, kind, label]) =>
-    `<tr class="${["TC", "P", "BC"].includes(k) ? "cpr" : ""}"><td><span class="mark ${kind}"></span>${esc(k)}</td>
-     <td class="mono">${num(v)}</td><td class="kind">${esc(label)}</td></tr>`).join("");
+    `<tr class="${["TC", "P", "BC"].includes(k) ? "cpr" : ""}"><td><span class="mark ${kind}"></span>${esc(label)}</td>
+     <td class="mono">${num(v)}</td><td class="kind">${esc(k)}</td></tr>`).join("");
 
   const oi = lv.maxCallOI != null
     ? `<p>Resistance <b class="mono">${num(lv.maxCallOI)}</b> CE · OI ${num(lv.maxCallOI_oi, 0)}</p>
