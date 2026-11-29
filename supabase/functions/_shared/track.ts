@@ -51,7 +51,7 @@ export async function runTrack(d: TrackDeps): Promise<Record<string, unknown>> {
       const patch: Partial<SignalRow> = { status: "TRIGGERED", triggered_at: `${d.today}T${m}`, reason: `trigger hit at ${m}`, entry_premium: prem ?? s.ltp ?? null };
       await d.update(s.id!, patch);
       Object.assign(s, patch);
-      await d.notify(`✅ NIFTY ${s.side} TRIGGERED at ${m} — Nifty ${s.side === "CE" ? "crossed" : "fell below"} ${fmt(s.trigger)}.\n📝 Paper trade open: Buy ${fmt0(s.strike!)} ${s.side} · ${s.lots} lot(s) @ ~₹${fmt(patch.entry_premium ?? 0)}\nSL Nifty ${fmt(s.sl)} · Target Nifty ${fmt(s.target)} · exit by 15:15`);
+      await d.notify(`✅ Trend Rider · NIFTY ${s.side} TRIGGERED at ${m} — Nifty ${s.side === "CE" ? "crossed" : "fell below"} ${fmt(s.trigger)}.\n📝 Paper trade open: Buy ${fmt0(s.strike!)} ${s.side} · ${s.lots} lot(s) @ ~₹${fmt(patch.entry_premium ?? 0)}\nSL Nifty ${fmt(s.sl)} · Target Nifty ${fmt(s.target)} · exit by 15:15`);
       out[`${s.b_time}`] = "TRIGGERED";
     }
     if (s.status === "TRIGGERED") {

@@ -53,10 +53,16 @@
           <section class="card">
             <div class="card-head">
               <h2 id="chart-title">Chart</h2>
-              <button id="btn-live">Refresh</button>
+              <div class="chart-tools">
+                <span class="pill feed-status">–</span>
+                <div class="seg" id="ov-tf"><button data-tf="1">1m</button><button data-tf="5">5m</button><button data-tf="15">15m</button></div>
+                <button id="ov-ema" class="tool on" aria-pressed="true">EMA</button>
+                <button id="btn-live" class="tool" aria-label="Reload chart">↻</button>
+              </div>
             </div>
             <div id="lv-chart" class="chart-box"></div>
             <div id="lv-legend" class="legend"></div>
+            <p class="credit">Live prices from Upstox · <a href="https://www.tradingview.com/" target="_blank" rel="noopener">Charting by TradingView</a></p>
           </section>
 
           <div class="ov-col">
@@ -140,6 +146,19 @@
       <!-- ================= PRACTICE DESK ================= -->
       <div id="tab-practice" class="hidden">
         <div class="pagehead"><h1>Practice Desk</h1><p>Paper trades on live prices, with the same rules as real trading.</p></div>
+        <section class="card">
+          <div class="card-head">
+            <h2 id="pc-title">Chart</h2>
+            <div class="chart-tools">
+              <span class="pill feed-status">–</span>
+              <div class="seg" id="pc-src"><button data-src="idx">Index</button><button data-src="opt">Option</button></div>
+              <div class="seg" id="pc-tf"><button data-tf="1">1m</button><button data-tf="5">5m</button><button data-tf="15">15m</button></div>
+            </div>
+          </div>
+          <div id="pc-chart" class="chart-box live"></div>
+          <p id="pc-msg" class="hint"></p>
+          <p class="credit">Live prices from Upstox · <a href="https://www.tradingview.com/" target="_blank" rel="noopener">Charting by TradingView</a></p>
+        </section>
         <section class="card">
           <div class="card-head"><h2>Practice desk <span class="pill">paper</span></h2><button id="p-refresh">Refresh</button></div>
           <div id="p-kpis" class="kpis"></div>
@@ -244,6 +263,8 @@
 
   <div id="tooltip" class="tooltip hidden" role="status"></div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
   <script src="config.js"></script>
   <script type="module" src="app.js"></script>
 </body>

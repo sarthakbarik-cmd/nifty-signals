@@ -218,6 +218,19 @@ details.maths pre {
   border-radius: 10px; padding: 7px 11px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 
+/* ---------- live charts */
+.chart-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line); }
+.seg button, button.tool { min-height: 30px; padding: 3px 10px; font-size: 12.5px; border-radius: 8px; }
+.seg button { border: 0; background: transparent; color: var(--muted); }
+.seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(16,24,40,.08); }
+button.tool.on { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; }
+.chart-box.live { height: 400px; padding: 0; }
+.credit { font-size: 11.5px; color: var(--faint); margin: 8px 0 0; }
+.credit a { color: inherit; }
+.feed-status.live::before { content: "● "; }
+@media (max-width: 760px) { .chart-box.live { height: 320px; } }
+
 /* ---------- tables, kpis, data */
 .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 10px 0; font-size: 14px; }
 .kv div { padding: 9px 12px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line); font-variant-numeric: tabular-nums; font-weight: 600; }

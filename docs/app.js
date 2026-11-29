@@ -1,5 +1,6 @@
 // Dashboard: Today (levels, Phase 2) and Data (candles, Phase 1) — Supabase edition.
 // Reads tables through owner-only RLS and calls the `api` Edge Function. No order actions anywhere.
+import { LiveChart, LiveFeed } from "./live.js";
 const { supabaseUrl, supabaseKey } = window.NIFTY_CONFIG;
 const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
 
@@ -301,7 +302,58 @@ async function refreshOI(ev) {
 }
 
 // ---------- levels chart
+// ---------- live charts (TradingView Lightweight Charts + Upstox live feed)
+const NIFTY_KEY = "NSE_INDEX|Nifty 50";
+const feed = new LiveFeed(async () => (await trader("feed_url")).url);
+const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+const OV = { chart: null, tf: Number(store.get("ov-tf", 5)), ema: store.get("ov-ema", "1") === "1" };
+const FEED_TEXT = { live: ["Live", "ok"], connecting: ["Connecting…", "warn"], reconnecting: ["Reconnecting…", "warn"], closed: ["Market closed", ""],
+  error: ["Live feed unavailable", "err"], off: ["–", ""] };
+feed.onStatus((st) => document.querySelectorAll(".feed-status").forEach((el) => {
+  const [t, c] = FEED_TEXT[st] ?? [st, ""]; el.textContent = t; el.className = `pill feed-status ${c} ${st === "live" ? "live" : ""}`;
+}));
+feed.onTick((t) => { if (OV.chart && t.key === NIFTY_KEY) OV.chart.tick(t); if (PC.chart && t.key === PC.key) PC.chart.tick(t); ladderTick(t); });
+function segInit(id, attr, value, onPick) {
+  const el = $(id);
+  const mark = (v) => el.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset[attr] === String(v)));
+  mark(value);
+  el.querySelectorAll("button").forEach((b) => (b.onclick = () => { mark(b.dataset[attr]); onPick(b.dataset[attr]); }));
+}
+segInit("ov-tf", "tf", OV.tf, (v) => { OV.tf = +v; store.set("ov-tf", v); OV.chart?.setTf(OV.tf); });
+$("ov-ema").classList.toggle("on", OV.ema); $("ov-ema").setAttribute("aria-pressed", String(OV.ema));
+$("ov-ema").onclick = () => { OV.ema = !OV.ema; store.set("ov-ema", OV.ema ? "1" : "0"); $("ov-ema").classList.toggle("on", OV.ema); $("ov-ema").setAttribute("aria-pressed", String(OV.ema)); OV.chart?.setEma(OV.ema); };
+
+const signalMarkers = (list) => list.flatMap((x) => [
+  x.triggered_at && { time: x.triggered_at, text: `Trend Rider ${x.side}`, kind: x.side === "PE" ? "sell" : "buy" },
+  x.closed_at && { time: x.closed_at, text: x.status === "TARGET" ? "Target" : x.status === "SL" ? "SL" : "Exit", kind: (x.pnl_rs ?? 0) >= 0 ? "win" : "loss" },
+].filter(Boolean));
+
+async function liveOverview(lv) {
+  const r = await trader("chart", { key: NIFTY_KEY, days: 2 });
+  if (!r.candles?.length) throw new Error("no candles from Upstox");
+  if (!OV.chart) { $("lv-chart").innerHTML = ""; $("lv-chart").classList.add("live"); OV.chart = new LiveChart($("lv-chart"), { tf: OV.tf, ema: OV.ema }); }
+  OV.chart.setCandles(r.candles);
+  OV.chart.setLevels(levelRows(lv).map(([, v, kind, label]) => ({ price: v, title: label, kind })), { lo: Math.min(lv.BC, lv.TC), hi: Math.max(lv.BC, lv.TC) });
+  const dates = [...new Set(r.candles.map((c) => c.t.slice(0, 10)))];
+  try {
+    OV.chart.setMarkers(signalMarkers(await rows(sb.from("signals").select("side,status,triggered_at,closed_at,pnl_rs").in("date", dates).not("triggered_at", "is", null))));
+  } catch (e) { console.warn(e); }
+  feed.subscribe([NIFTY_KEY], "full");
+  $("chart-title").textContent = `Nifty 50 · levels for ${fmtDay(lv.date)}`;
+  $("lv-legend").innerHTML = `
+    <span><span class="swatch" style="background:var(--down)"></span>Resistance</span>
+    <span><span class="swatch" style="background:var(--up)"></span>Support</span>
+    <span><span class="swatch" style="background:color-mix(in srgb,var(--accent) 25%,transparent)"></span>CPR band</span>
+    <span><span class="swatch" style="background:var(--faint)"></span>Previous day (dashed)</span>
+    ${OV.ema ? `<span><span class="swatch" style="background:#f59e0b"></span>EMA 20</span><span><span class="swatch" style="background:var(--accent)"></span>EMA 50</span>` : ""}
+    <span>▲▼ Trend Rider entries · ● exits</span>`;
+}
+
 async function loadLevelChart(lv) {
+  if (window.LightweightCharts) {
+    try { await liveOverview(lv); return; } catch (e) { console.warn("live chart unavailable, showing stored candles:", e.message); }
+  }
+  if (OV.chart) { OV.chart.destroy(); OV.chart = null; $("lv-chart").classList.remove("live"); }
   let candles = [], title = "";
   if (lv.date === istToday()) {
     try {
@@ -338,7 +390,7 @@ let resizeTimer;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (lastLevelChart && !$("tab-today").classList.contains("hidden")) drawLevelChart(lastLevelChart.candles, lastLevelChart.lv);
+    if (!OV.chart && lastLevelChart && !$("tab-today").classList.contains("hidden")) drawLevelChart(lastLevelChart.candles, lastLevelChart.lv);
     if (!$("tab-data").classList.contains("hidden")) loadDay($("day").value);
   }, 150);
 });
@@ -627,7 +679,41 @@ async function trader(action, extra = {}) {
   }
   return data;
 }
-const P = { u: "NIFTY", expiry: null, lot: 0, sel: null, timer: null, unders: null, busy: false };
+const P = { u: "NIFTY", expiry: null, lot: 0, sel: null, timer: null, unders: null, busy: false, last: 0, hasOpen: false, ladder: new Map(), trades: [] };
+const PC = { chart: null, key: null, src: store.get("pc-src", "idx"), tf: Number(store.get("pc-tf", 1)) };
+segInit("pc-src", "src", PC.src, (v) => { PC.src = v; store.set("pc-src", v); pcLoad(); });
+segInit("pc-tf", "tf", PC.tf, (v) => { PC.tf = +v; store.set("pc-tf", v); PC.chart?.setTf(PC.tf); });
+async function pcLoad(force = false) {
+  if (!window.LightweightCharts || !P.unders) return;
+  const idx = P.unders[P.u]?.key, key = PC.src === "opt" && P.sel ? P.sel.key : idx;
+  if (!key || (key === PC.key && !force && PC.chart)) return pcTrades();
+  $("pc-msg").textContent = PC.src === "opt" && !P.sel ? "Tap a CE or PE price below to chart that option." : "";
+  try {
+    const r = await trader("chart", { key, days: 1 });
+    if (!PC.chart) PC.chart = new LiveChart($("pc-chart"), { tf: PC.tf, ema: false });
+    if (PC.key && PC.key !== key && PC.key !== NIFTY_KEY && !P.ladder.has(PC.key)) feed.unsubscribe([PC.key]);
+    PC.key = key;
+    PC.chart.setCandles(r.candles ?? []);
+    feed.subscribe([key], "full");
+    $("pc-title").textContent = key === idx ? `${P.u} · index` : `${P.u} ${num(P.sel.strike, 0)} ${P.sel.side} · option`;
+    pcTrades();
+  } catch (e) { $("pc-msg").textContent = `Chart unavailable: ${e.message}`; }
+}
+function pcTrades() {
+  if (!PC.chart) return;
+  const mine = P.trades.filter((t) => t.instrument_key === PC.key);
+  const open = mine.find((t) => t.status === "OPEN");
+  PC.chart.drawTrade(open ? { entry: open.entry_price, sl: open.sl_price, target: open.target_price, trailing: open.trail && open.sl_price !== open.entry_price - open.sl_pts } : null);
+  PC.chart.setMarkers(mine.flatMap((t) => [{ time: t.entry_at, text: "Buy", kind: "buy" },
+    t.exit_at && { time: t.exit_at, text: t.status, kind: (t.pnl_rs ?? 0) >= 0 ? "win" : "loss" }].filter(Boolean)));
+}
+let ladderPaint = false;
+function ladderTick(t) {
+  const btns = P.ladder.get(t.key);
+  if (btns) for (const b of btns) { b.textContent = num(t.ltp); b.dataset.l = t.ltp; }
+  if (P.sel && t.key === P.sel.key) { P.sel.ltp = t.ltp; if (!ladderPaint) { ladderPaint = true; requestAnimationFrame(() => { ladderPaint = false; renderTicket(); }); } }
+  if (P.unders && t.key === P.unders[P.u]?.key) $("p-spot").textContent = `${P.u} ${num(t.ltp)} · lot ${P.lot} · live`;
+}
 const istHm = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
 const marketOpen = () => { const d = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" }); const t = istHm(); return !["Sat", "Sun"].includes(d) && t >= "09:15" && t <= "15:30"; };
 const rs = (x) => `${x < 0 ? "−" : x > 0 ? "+" : ""}₹${Math.round(Math.abs(x)).toLocaleString("en-IN")}`;
@@ -642,8 +728,13 @@ async function practiceOpen() {
     }
     await practiceRefresh();
   } catch (e) { $("p-msg").textContent = e.message; }
+  pcLoad();
   practiceStop();
-  P.timer = setInterval(() => { if (!document.hidden && marketOpen()) practiceRefresh(); }, 3000);
+  // prices stream from the live feed; the server is asked for the chain/state every 5 s with an open trade, else every 30 s
+  P.timer = setInterval(() => {
+    if (document.hidden || !marketOpen()) return;
+    if (Date.now() - P.last >= (P.hasOpen ? 5000 : 30000)) practiceRefresh();
+  }, 2500);
 }
 function practiceStop() { if (P.timer) clearInterval(P.timer); P.timer = null; }
 async function loadExpiries() {
@@ -654,7 +745,7 @@ async function loadExpiries() {
 }
 async function practiceRefresh() {
   if (P.busy || !P.expiry) return;
-  P.busy = true;
+  P.busy = true; P.last = Date.now();
   try {
     const r = await trader("chain", { u: P.u, expiry: P.expiry });
     $("p-spot").textContent = `${P.u} ${num(r.spot)} · lot ${P.lot} · updated ${istHm()}`;
@@ -665,9 +756,15 @@ async function practiceRefresh() {
         <td><b>${num(x.strike, 0)}</b></td>
         <td><button class="ltp" data-k="${esc(x.pe.key)}" data-s="${x.strike}" data-t="PE" data-l="${x.pe.ltp ?? ""}">${num(x.pe.ltp)}</button></td></tr>`).join("")}
     </table></div>`;
-    document.querySelectorAll("#p-ladder .ltp").forEach((b) => (b.onclick = () => {
-      P.sel = { key: b.dataset.k, strike: +b.dataset.s, side: b.dataset.t, ltp: +b.dataset.l }; renderTicket();
-    }));
+    const keys = new Map();
+    document.querySelectorAll("#p-ladder .ltp").forEach((b) => {
+      if (b.dataset.k) keys.set(b.dataset.k, [...(keys.get(b.dataset.k) ?? []), b]);
+      b.onclick = () => { P.sel = { key: b.dataset.k, strike: +b.dataset.s, side: b.dataset.t, ltp: +b.dataset.l }; renderTicket(); if (PC.src === "opt") pcLoad(); };
+    });
+    const gone = [...P.ladder.keys()].filter((k) => !keys.has(k) && k !== PC.key);
+    if (gone.length) feed.unsubscribe(gone);
+    P.ladder = keys;
+    feed.subscribe([...keys.keys(), P.unders[P.u].key], "ltpc");
     if (P.sel) { const row = r.rows.find((x) => x.strike === P.sel.strike); if (row) P.sel.ltp = (P.sel.side === "CE" ? row.ce : row.pe).ltp; renderTicket(); }
     renderPracticeState(r.state);
   } catch (e) { $("p-msg").textContent = e.message; }
@@ -681,8 +778,8 @@ function renderTicket() {
     ? `Qty ${qty} · SL ₹${num(P.sel.ltp - sl)} (risk ≈ ₹${Math.round(sl * qty + 60).toLocaleString("en-IN")}) · Target ₹${num(P.sel.ltp + tgt)} (≈ +₹${Math.round(tgt * qty).toLocaleString("en-IN")})${$("p-trail").checked ? " · trailing on" : ""}` : "";
 }
 ["p-lots", "p-sl", "p-tgt", "p-trail"].forEach((id) => ($(id).oninput = renderTicket));
-$("p-u").onchange = async () => { P.u = $("p-u").value; await loadExpiries(); practiceRefresh(); };
-$("p-exp").onchange = () => { P.expiry = $("p-exp").value; P.sel = null; renderTicket(); practiceRefresh(); };
+$("p-u").onchange = async () => { P.u = $("p-u").value; P.sel = null; await loadExpiries(); practiceRefresh(); pcLoad(); };
+$("p-exp").onchange = () => { P.expiry = $("p-exp").value; P.sel = null; renderTicket(); practiceRefresh(); if (PC.src === "opt") pcLoad(); };
 $("p-refresh").onclick = practiceRefresh;
 $("p-buy").onclick = async () => {
   if (!P.sel) return;
@@ -694,6 +791,7 @@ $("p-buy").onclick = async () => {
   finally { renderTicket(); }
 };
 function renderPracticeState(st) {
+  P.trades = st.trades ?? []; P.hasOpen = P.trades.some((t) => t.status === "OPEN"); pcTrades();
   const kpi = (l, v, c = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b></div>`;
   const used = st.trades.length;
   $("p-kpis").innerHTML = [

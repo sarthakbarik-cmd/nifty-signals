@@ -1,4 +1,4 @@
-// Edge Function `paper` — Phase 4 paper trading (main plan = variant B). SIGNALS ONLY: no order code.
+// Edge Function `paper` — Phase 4 paper trading (main plan = variant B, "Trend Rider"). SIGNALS ONLY: no order code.
 // Auth: scheduler secret (x-cron-secret) only — started by pg_cron.
 // Actions: candle_scan (after each 15-min close) | track (every minute) | paper_eod {date?} (after 15:45 job)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";

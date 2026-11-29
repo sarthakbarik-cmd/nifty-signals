@@ -48,7 +48,7 @@ export function pendingMessage(s: SignalRow): string {
   const notes = (s.details?.real_money_notes as string[] | undefined) ?? [];
   const atr = s.details?.sl_mode === "atr";
   return [
-    `NIFTY ${s.side} SIGNAL  (PENDING)${s.details?.paper ? " · 📝 paper" : ""}`,
+    `📈 Trend Rider · NIFTY ${s.side} SIGNAL  (PENDING)${s.details?.paper ? " · 📝 paper" : ""}`,
     `Buy ${fmt0(s.strike!)} ${s.side}  ${expLabel(s.expiry)} expiry`,
     `If Nifty ${s.side === "CE" ? "crosses" : "falls below"} ${fmt(s.trigger)} by ${s.valid_until}`,
     `SL: Nifty ${fmt(s.sl)}  | premium ~${fmt0(s.prem_sl!)}`,
@@ -86,7 +86,7 @@ export async function runScan(d: ScanDeps): Promise<Record<string, unknown>> {
     await d.update(s.id!, patch);
     Object.assign(s, patch);
     await d.notify(hit
-      ? `✅ NIFTY ${s.side} TRIGGERED — Nifty ${s.side === "CE" ? "crossed" : "fell below"} ${fmt(s.trigger)} (${candleSlot(next.t)}–${addMin(candleSlot(next.t), 15)} candle).\nPaper trade open: Buy ${fmt0(s.strike!)} ${s.side} ${expLabel(s.expiry)} · ${s.lots} lot(s)\nSL Nifty ${fmt(s.sl)} · Target Nifty ${fmt(s.target)}`
+      ? `✅ Trend Rider · NIFTY ${s.side} TRIGGERED — Nifty ${s.side === "CE" ? "crossed" : "fell below"} ${fmt(s.trigger)} (${candleSlot(next.t)}–${addMin(candleSlot(next.t), 15)} candle).\nPaper trade open: Buy ${fmt0(s.strike!)} ${s.side} ${expLabel(s.expiry)} · ${s.lots} lot(s)\nSL Nifty ${fmt(s.sl)} · Target Nifty ${fmt(s.target)}`
       : `❌ NIFTY ${s.side} signal CANCELLED — trigger ${fmt(s.trigger)} not reached by ${s.valid_until}.`);
     out.resolved = `${s.side} ${s.b_time} → ${patch.status}`;
   }

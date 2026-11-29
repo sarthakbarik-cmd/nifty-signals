@@ -3,7 +3,7 @@
 // and tells the paired Oracle executor (fixed IP) when to EXIT existing F&O positions or set Dhan's P&L Exit.
 //
 // Owner (dashboard JWT): underlyings | expiries {u} | chain {u, expiry} | state | place | close {id} | tick
-//                        exec_approve {id} | exec_revoke {id} | dhan_token {client_id, token}
+//                        exec_approve {id} | exec_revoke {id} | dhan_token {client_id, token} | feed_url | chart {key, days}
 // Scheduler (x-cron-secret): guard — every minute 08:45–15:30 IST: morning unlock, Dhan reminders, server heartbeat check,
 //                        practice backup tick, and the 1-minute Upstox watcher ONLY while the Oracle server is offline.
 // Oracle executor (own id + secret, paired from the dashboard): exec_hello | exec_sync — every 5 s; Supabase decides,
@@ -197,7 +197,7 @@ async function dhanReminder(date: string, hhmm: string) {
     Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3)) - (Number(r.last.slice(0, 2)) * 60 + Number(r.last.slice(3))) >= 15);
   if (!due) return "waiting for token";
   const app = await cfg<{ dashboard_url?: string }>("app");
-  await telegram(`🔑 Paste today's Dhan access token on the dashboard (Practice tab → Dhan) so your P&L Exit (−₹3,000 / +₹1,500, kill switch ON) can be set. Get it from web.dhan.co → Profile → Trading & Data APIs.${app?.dashboard_url ? "" : ""}`);
+  await telegram(`🔑 Paste today's Dhan access token on the dashboard (Account Guard tab) so your P&L Exit (−₹3,000 / +₹1,500, kill switch ON) can be set. Get it from web.dhan.co → Profile → Trading & Data APIs.${app?.dashboard_url ? "" : ""}`);
   await setCfg("dhan_remind", { date, last: hhmm });
   return "reminded";
 }
@@ -294,7 +294,7 @@ Deno.serve(async (req) => {
       if (error) throw new Error(error.message);
       if (data === "pending") {
         const seen = (await cfg<{ id: string }>("exec_hello_seen"))?.id;
-        if (seen !== body.id) { await setCfg("exec_hello_seen", { id: body.id }); await telegram(`🖥️ Server ${String(body.ip ?? "")} asks to pair (code ${body.code}). Approve it on the dashboard → Practice tab.`); }
+        if (seen !== body.id) { await setCfg("exec_hello_seen", { id: body.id }); await telegram(`🖥️ Server ${String(body.ip ?? "")} asks to pair (code ${body.code}). Approve it on the dashboard → Account Guard tab.`); }
       }
       return json({ status: data });
     }
@@ -313,6 +313,30 @@ Deno.serve(async (req) => {
         if (dd && dd.date === ist().date) { dd.pnl_exit_set = false; await setCfg("protect_dhan", dd); }
         await log("info", "Dhan token saved (owner)");
         return json(await state());
+      }
+      case "feed_url": {
+        // One-time websocket link for Upstox's live market feed; the browser connects to Upstox directly (no token leaves the server).
+        const r = await up("/v3/feed/market-data-feed/authorize");
+        const url = r.data?.authorized_redirect_uri ?? r.data?.authorizedRedirectUri;
+        if (!url) throw new HttpError(502, "Upstox did not return a feed link");
+        return json({ url });
+      }
+      case "chart": {
+        // 1-minute candles: today (intraday) + the previous `days` sessions, oldest first.
+        const key = String(body.key ?? "NSE_INDEX|Nifty 50");
+        if (!/^(NSE|BSE)_(INDEX|FO)\|[A-Za-z0-9 &%.-]{1,40}$/.test(key)) throw new HttpError(400, "bad instrument");
+        const days = Math.min(5, Math.max(1, Math.floor(Number(body.days ?? 2))));
+        const norm = (rows: any[][] = []) => rows.map((c) => ({ t: String(c[0]), o: +c[1], h: +c[2], l: +c[3], c: +c[4] }));
+        const today = ist().date, from = new Date(Date.parse(today + "T00:00:00Z") - 10 * 86400_000).toISOString().slice(0, 10);
+        const yday = new Date(Date.parse(today + "T00:00:00Z") - 86400_000).toISOString().slice(0, 10);
+        const [hist, intra] = await Promise.all([
+          up(`/v3/historical-candle/${enc(key)}/minutes/1/${yday}/${from}`).catch(() => ({ data: { candles: [] } })),
+          up(`/v3/historical-candle/intraday/${enc(key)}/minutes/1`).catch(() => ({ data: { candles: [] } })),
+        ]);
+        const past = norm(hist.data?.candles), now = norm(intra.data?.candles);
+        const dates = [...new Set(past.map((c) => c.t.slice(0, 10)))].sort().slice(-days);
+        const all = [...past.filter((c) => dates.includes(c.t.slice(0, 10))), ...now].sort((a, b) => a.t.localeCompare(b.t));
+        return json({ key, candles: all.filter((c, i) => i === 0 || c.t !== all[i - 1].t) });
       }
       case "underlyings": return json(UNDERLYINGS);
       case "expiries": {

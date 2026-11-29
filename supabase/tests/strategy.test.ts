@@ -137,7 +137,7 @@ Deno.test("scan: PENDING signal in the spec's Telegram format", async () => {
   eq(r.result, "pending");
   const s = rows[0];
   eq([s.status, s.strike, s.lots, s.risk_rs, s.prem_sl, s.prem_target], ["PENDING", 24200, 1, 910, 95, 137]);
-  for (const line of ["NIFTY CE SIGNAL  (PENDING)", "Buy 24,200 CE  1-Dec expiry", "If Nifty crosses 24,224 by 11:00",
+  for (const line of ["📈 Trend Rider · NIFTY CE SIGNAL  (PENDING)", "Buy 24,200 CE  1-Dec expiry", "If Nifty crosses 24,224 by 11:00",
     "SL: Nifty 24,196  | premium ~95", "Target: Nifty 24,280 | premium ~137", "Lots: 1 (lot size 65) | Risk ≈ ₹910"]) {
     ok(msgs[0].includes(line), `missing "${line}" in:\n${msgs[0]}`);
   }
