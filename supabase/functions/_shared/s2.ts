@@ -91,3 +91,8 @@ export function bracketExit(c: Candle[], day: string, entryMin: string, entry: n
   }
   return last ? { exitMin: WINDOW.exit, exit: last.c, reason: "TIME" } : null;
 }
+
+// Result (real expired-option prices, ₹125 + 1 pt slippage/trade, 1 lot):
+//   In-sample (Dec 2025 – May 2026) best: E1_B2 (trend-filtered 5-min EMA9/21 cross, +30% / −20% bracket) +₹13,340 / 52 trades, 48% win.
+//   Out-of-sample (Jun – Nov 2026), unchanged: E1_B2 −₹486 / 55 trades, 38% win → edge did NOT hold. No combination reached
+//   ≥50% wins AND a profit in both halves (E3_B3 hit 54% out-of-sample but still lost money). Not adopted.
