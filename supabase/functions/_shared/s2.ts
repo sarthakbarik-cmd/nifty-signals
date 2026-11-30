@@ -36,18 +36,31 @@ export function signals(c1: Candle[], testDays: Set<string>): Signal[] {
   const c5 = b5.map((b) => b.c), e9 = emaLine(c5, 9), e21 = emaLine(c5, 21);
   const c15 = b15.map((b) => b.c), e20 = emaLine(c15, 20), e50 = emaLine(c15, 50);
   const end15 = b15.map((b) => `${candleDate(b.t)} ${addMin(candleSlot(b.t), 15)}`);
+  // per-day facts computed once: previous session's CPR and the first-hour range
+  const cpr = new Map<string, { top: number; bot: number }>(), fhr = new Map<string, { hi: number; lo: number }>();
+  for (let di = 0; di < days.length; di++) {
+    const today = byDay.get(days[di])!, fh = today.filter((x) => candleSlot(x.t) < WINDOW.orbEnd);
+    if (fh.length) fhr.set(days[di], { hi: Math.max(...fh.map((x) => x.h)), lo: Math.min(...fh.map((x) => x.l)) });
+    if (di < 1) continue;
+    const prev = byDay.get(days[di - 1])!;
+    let H = -Infinity, L = Infinity;
+    for (const x of prev) { if (x.h > H) H = x.h; if (x.l < L) L = x.l; }
+    const C = prev[prev.length - 1].c, P = (H + L + C) / 3, BC = (H + L) / 2, TC = 2 * P - BC;
+    cpr.set(days[di], { top: Math.max(TC, BC), bot: Math.min(TC, BC) });
+  }
   const out: Signal[] = [];
-  let j = -1; // last closed 15-min bar index
+  let j = -1, day = "", brokeUp = false, brokeDn = false;
   for (let i = 3; i < b5.length; i++) {
     const b = b5[i], d = candleDate(b.t), end = addMin(candleSlot(b.t), 5), key = `${d} ${end}`;
     while (j + 1 < b15.length && end15[j + 1] <= key) j++;
-    if (!testDays.has(d) || j < 0 || end < WINDOW.start || end > WINDOW.end) continue;
-    const di = days.indexOf(d);
-    if (di < 1) continue;
-    const prev = byDay.get(days[di - 1])!;
-    const H = Math.max(...prev.map((x) => x.h)), L = Math.min(...prev.map((x) => x.l)), C = prev[prev.length - 1].c;
-    const P = (H + L + C) / 3, BC = (H + L) / 2, TC = 2 * P - BC, top = Math.max(TC, BC), bot = Math.min(TC, BC);
-    const up = e20[j] > e50[j] && b.c > top, dn = e20[j] < e50[j] && b.c < bot;
+    if (d !== day) { day = d; brokeUp = false; brokeDn = false; }
+    // first-hour breakout bookkeeping runs on every bar after 10:15 (even outside the trend filter)
+    const r = fhr.get(d);
+    const isBreakUp = !!r && end > WINDOW.orbEnd && b.c > r.hi && !brokeUp, isBreakDn = !!r && end > WINDOW.orbEnd && b.c < r.lo && !brokeDn;
+    if (r && end > WINDOW.orbEnd) { if (b.c > r.hi) brokeUp = true; if (b.c < r.lo) brokeDn = true; }
+    const lv = cpr.get(d);
+    if (!testDays.has(d) || j < 0 || !lv || end < WINDOW.start || end > WINDOW.end) continue;
+    const up = e20[j] > e50[j] && b.c > lv.top, dn = e20[j] < e50[j] && b.c < lv.bot;
     if (!up && !dn) continue;
     const side: "CE" | "PE" = up ? "CE" : "PE";
     const sg = up ? 1 : -1;
@@ -57,13 +70,7 @@ export function signals(c1: Candle[], testDays: Set<string>): Signal[] {
     const touched = [1, 2, 3].some((k) => candleDate(b5[i - k].t) === d && (up ? b5[i - k].l <= e21[i - k] : b5[i - k].h >= e21[i - k]));
     if (sg * (e9[i] - e21[i]) > 0 && touched && sg * (b.c - e9[i]) > 0 && sg * (b.c - b.o) > 0) out.push({ entry: "E2", date: d, side, min: end, spot: b.c });
     // E3: first close beyond the first-hour range
-    if (end > WINDOW.orbEnd) {
-      const fh = byDay.get(d)!.filter((x) => candleSlot(x.t) < WINDOW.orbEnd);
-      const hi = Math.max(...fh.map((x) => x.h)), lo = Math.min(...fh.map((x) => x.l));
-      const before = b5.slice(0, i).filter((x) => candleDate(x.t) === d && addMin(candleSlot(x.t), 5) > WINDOW.orbEnd);
-      const first = up ? b.c > hi && before.every((x) => x.c <= hi) : b.c < lo && before.every((x) => x.c >= lo);
-      if (first) out.push({ entry: "E3", date: d, side, min: end, spot: b.c });
-    }
+    if (up ? isBreakUp : isBreakDn) out.push({ entry: "E3", date: d, side, min: end, spot: b.c });
   }
   return out;
 }
