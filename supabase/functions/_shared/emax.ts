@@ -84,3 +84,5 @@ export function openAt(c: Candle[], day: string, hhmm: string): number | null {
 //   X1 5m 9/21 +₹62,194 / 518 trades (31% win, max DD −₹42,670) · X2 +EMA200 +₹28,699 / 250 · X3 15m +₹26,323 / 187 (45% win, DD −₹47,886)
 //   X4 max 3/day +₹35,651 / 440. With a −₹3,000 daily stop: X1 +₹52,187 (DD −₹27,854). At ₹200/trade costs X1 falls to about +₹19k.
 //   Profit came from Feb–Jun 2026; Jul–Oct 2026 lost (choppy market). Not adopted yet — owner to decide.
+// X5/X6 (15-min EMA 20/50, real option prices, Dec 2025 – Nov 2026): X5 −₹588 / 108 trades (42% win, DD −₹47,749; +₹7,584 with −₹3,000 daily stop)
+//   X6 (carry) −₹88,330 / 348 trades (DD −₹1.37 lakh). Not adopted.
