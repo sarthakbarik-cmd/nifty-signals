@@ -851,7 +851,7 @@ function renderProtect(st) {
   const today = st.date, dt = pr.dhan_token, dd = pr.dhan && pr.dhan.date === today ? pr.dhan : null;
   const tokToday = dt && new Date(dt.saved_at).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) === today;
   $("x-dhan").innerHTML = [
-    kpi("Token", dt ? `${tokToday ? "✅ today" : "⚠️ old"} · ${esc(dt.client_id)}` : "❌ not saved", dt && tokToday ? "up" : "down"),
+    kpi("Token", dd?.token_bad ? "❌ rejected by Dhan — paste a new one" : dt ? `${tokToday ? "✅ today" : "⚠️ old"} · ${esc(dt.client_id)}` : "❌ not saved", dt && tokToday && !dd?.token_bad ? "up" : "down"),
     kpi("P&L Exit", dd?.pnl_exit_set ? "✅ set (−₹3,000 / +₹1,500)" : "not set yet"),
     kpi("Dhan P&L", dd ? rs(dd.pnl ?? 0) : "–", (dd?.pnl ?? 0) >= 0 ? "up" : "down"), kpi("Last check", dd?.at ?? "–"),
   ].join("");
@@ -906,7 +906,7 @@ async function loadOverview() {
     const ago = ex?.last_seen ? Math.round((Date.now() - Date.parse(ex.last_seen)) / 1000) : null;
     $("ov-guard").innerHTML = [
       ["Upstox", mode],
-      ["Dhan P&amp;L Exit", dd?.pnl_exit_set ? `<span class="up">● Set</span>` : pr.dhan_token ? "waiting for market" : `<span class="warn">● Token needed</span>`],
+      ["Dhan P&amp;L Exit", dd?.pnl_exit_set ? `<span class="up">● Set</span>` : dd?.token_bad ? `<span class="down">● Token rejected</span>` : pr.dhan_token ? "waiting for market" : `<span class="warn">● Token needed</span>`],
       ["Daily limits", `−₹${num(lim.loss_limit, 0)} / +₹${num(lim.target, 0)}`],
       ["Guard server", !ex ? `<span class="warn">not paired</span>` : ago == null ? "paired" : ago < 120 ? `checked ${ago}s ago` : ago < 5400 ? `checked ${Math.round(ago / 60)} min ago` : `last seen ${esc(fmtTime(ex.last_seen))}`],
     ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");

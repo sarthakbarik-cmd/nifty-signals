@@ -35,6 +35,14 @@ async function cfg<T = any>(key: string): Promise<T | null> { const { data } = a
 async function setCfg(key: string, value: unknown) { const { error } = await db.from("app_config").upsert({ key, value, updated_at: new Date().toISOString() }); if (error) throw new Error(error.message); }
 async function log(level: string, message: string, data: Record<string, unknown> = {}) { try { await db.from("logs").insert({ job: "trader", level, message, data }); } catch { /* never break */ } }
 async function telegram(text: string) { const app = await cfg<{ dashboard_url?: string }>("app"); await sendTelegram(env("TELEGRAM_BOT_TOKEN"), env("TELEGRAM_CHAT_ID"), text, app?.dashboard_url); }
+// Same warning every 5 s is noise: log a repeated message at most once per 10 minutes (per function instance).
+const lastLogged = new Map<string, number>();
+async function logThrottled(level: string, message: string) {
+  const k = message.slice(0, 120), now = Date.now();
+  if (now - (lastLogged.get(k) ?? 0) < 600_000) return;
+  lastLogged.set(k, now);
+  await log(level, message);
+}
 async function token(): Promise<string | null> { const { data } = await db.rpc("srv_get_token"); return (data as string) ?? null; }
 
 async function up(path: string, init: RequestInit = {}): Promise<any> {
@@ -215,7 +223,10 @@ async function execSync(body: Record<string, any>) {
   const out: Record<string, any> = { idle: false, interval_ms: 5_000, actions: { upstox: [], dhan: [] }, tokens: {} };
   const tok = await token();
   if (tok) out.tokens.upstox = tok;
-  const dt = await dhanToken();
+  // a token Dhan has rejected today is not handed out again until a new one is saved
+  const ddNow = await cfg<DhanDay>("protect_dhan");
+  const dtRaw = await dhanToken();
+  const dt = dtRaw && !(ddNow?.date === date && ddNow.token_bad) ? dtRaw : null;
   if (dt) out.tokens.dhan = { client_id: dt.client_id, token: dt.token };
 
   // results of earlier actions
@@ -249,7 +260,7 @@ async function execSync(body: Record<string, any>) {
     day.at = hhmm;
     await setCfg("protect_up", day);
     await setCfg("guard_day", { date, alerts: day.alerts, pnl: s.pnl, at: hhmm, locked_by_app: day.mode === "LOCKED", open_fo: s.openFo, mode: day.mode });
-  } else if (body.upstox_error) await log("warn", `executor upstox: ${String(body.upstox_error).slice(0, 200)}`);
+  } else if (body.upstox_error) await logThrottled("warn", `executor upstox: ${String(body.upstox_error).slice(0, 200)}`);
 
   // Dhan
   if (dt && Array.isArray(body.dhan_positions)) {
@@ -262,7 +273,20 @@ async function execSync(body: Record<string, any>) {
     }
     dd.at = hhmm;
     await setCfg("protect_dhan", dd);
-  } else if (body.dhan_error) await log("warn", `executor dhan: ${String(body.dhan_error).slice(0, 200)}`);
+  } else if (body.dhan_error) {
+    const msg = String(body.dhan_error);
+    await logThrottled("warn", `executor dhan: ${msg.slice(0, 200)}`);
+    if (/Dhan 40[13] |DH-90[16]|invalid or expired/i.test(msg)) {
+      let dd = await cfg<DhanDay>("protect_dhan");
+      if (!dd || dd.date !== date) dd = { date, alerts: [] };
+      dd.token_bad = true; dd.at = hhmm;
+      if (!dd.alerts.includes("TOKEN_BAD")) {
+        dd.alerts.push("TOKEN_BAD");
+        await telegram(`⚠️ Dhan rejected today's access token (invalid or expired), so your Dhan P&L Exit is NOT set yet. Generate a NEW token on web.dhan.co → Profile → Trading & Data APIs and paste it on the dashboard (Account Guard tab), together with your Dhan Client ID. Until then, set P&L Exit by hand in the Dhan app.`);
+      }
+      await setCfg("protect_dhan", dd);
+    }
+  }
   return out;
 }
 
@@ -310,7 +334,10 @@ Deno.serve(async (req) => {
         const { error } = await db.rpc("srv_dhan_save", { p_client: client, p_token: tok });
         if (error) throw new Error(error.message);
         const dd = await cfg<DhanDay>("protect_dhan");
-        if (dd && dd.date === ist().date) { dd.pnl_exit_set = false; await setCfg("protect_dhan", dd); }
+        if (dd && dd.date === ist().date) {
+          dd.pnl_exit_set = false; dd.token_bad = false; dd.alerts = dd.alerts.filter((a) => a !== "TOKEN_BAD" && a !== "PNL_EXIT_FAIL");
+          await setCfg("protect_dhan", dd);
+        }
         await log("info", "Dhan token saved (owner)");
         return json(await state());
       }
