@@ -36,9 +36,10 @@ function admin() {
 
 class Up {
   calls = 0;
+  failed = 0;
   constructor(private token: string) {}
   async get(path: string): Promise<any> {
-    for (let a = 0; a < 6; a++) {
+    for (let a = 0; a < 4; a++) {
       // pace requests (Upstox rate limits) and back off harder after a 429
       await new Promise((r) => setTimeout(r, a ? 2000 * a : 120));
       this.calls++;
@@ -62,7 +63,13 @@ class Up {
   private oc = new Map<string, Candle[]>();
   async opt(key: string, from: string, to: string): Promise<Candle[]> {
     const k = `${key}@${from}@${to}`;
-    if (!this.oc.has(k)) this.oc.set(k, this.candles((await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${to}/${from}`)).data?.candles));
+    if (!this.oc.has(k)) {
+      // a contract/day Upstox keeps failing on counts as "no price" (that strike is skipped) instead of aborting the month
+      let c: Candle[] = [];
+      try { c = this.candles((await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${to}/${from}`)).data?.candles); }
+      catch { this.failed++; }
+      this.oc.set(k, c);
+    }
     return this.oc.get(k)!;
   }
   async nifty1m(from: string, to: string): Promise<Candle[]> {
@@ -134,7 +141,7 @@ Deno.serve(async (req) => {
     if (rows.length) { const ins = await db.from("option_bt").insert(rows); if (ins.error) throw new Error(ins.error.message); }
     const done = rows.filter((r) => r.status === "CLOSED");
     const summary = { days: done.length, skipped: rows.length - done.length, wins: done.filter((r) => (r.pnl_rs as number) > 0).length,
-      pnl: done.reduce((a, r) => a + (r.pnl_rs as number), 0), api_calls: up.calls };
+      pnl: done.reduce((a, r) => a + (r.pnl_rs as number), 0), api_calls: up.calls, failed_fetches: up.failed };
     await db.from("logs").insert({ job: "btstbt", level: "info", message: `btstbt ${from}..${to}`, data: summary });
     return json({ from, to, summary });
   } catch (e) {
