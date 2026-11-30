@@ -10,7 +10,7 @@
 import { aggregate, type Candle } from "./candles.ts";
 import { candleDate, candleSlot } from "./time.ts";
 
-export interface EmaCfg { name: string; tf: number; fast: number; slow: number; trend?: number; maxTrades?: number; carry?: boolean }
+export interface EmaCfg { name: string; tf: number; fast: number; slow: number; trend?: number; maxTrades?: number; carry?: boolean; sell?: boolean; hedge?: number }
 export const EMA_VARIANTS: EmaCfg[] = [
   { name: "X1", tf: 5, fast: 9, slow: 21 },                 // classic 5-min 9/21
   { name: "X2", tf: 5, fast: 9, slow: 21, trend: 200 },     // + trade only with the 5-min EMA200 trend
@@ -19,6 +19,11 @@ export const EMA_VARIANTS: EmaCfg[] = [
   // added 30 Nov 2026 (owner's chart: 15-min EMA 20/50), rules fixed before testing
   { name: "X5", tf: 15, fast: 20, slow: 50 },               // fresh 15-min 20/50 crossovers only
   { name: "X6", tf: 15, fast: 20, slow: 50, carry: true },  // + every day at 09:30 take the side the EMAs already point to
+  // added 30 Nov 2026 — SELLING the same signals (bullish → sell ATM PE, bearish → sell ATM CE), rules fixed before testing
+  { name: "S5", tf: 15, fast: 20, slow: 50, sell: true },
+  { name: "S5H", tf: 15, fast: 20, slow: 50, sell: true, hedge: 200 },             // + buy 200 pts OTM (credit spread)
+  { name: "S6", tf: 15, fast: 20, slow: 50, carry: true, sell: true },
+  { name: "S6H", tf: 15, fast: 20, slow: 50, carry: true, sell: true, hedge: 200 },
 ];
 const START = "09:30", LAST_ENTRY = "14:45", EXIT = "15:15";
 

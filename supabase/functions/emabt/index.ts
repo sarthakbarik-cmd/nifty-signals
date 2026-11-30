@@ -86,14 +86,27 @@ Deno.serve(async (req) => {
           extra: { entry_spot: t.entry_spot, exit_spot: t.exit_spot, index_pts: pts, exit: t.reason } as Record<string, unknown> };
         const exp = pickExpiry(t.date, expiries, prevTrading);
         if (!exp) { rows.push({ ...base, status: "SKIPPED", reason: "no expired-contract data" }); continue; }
-        const strike = atmStrike(t.entry_spot), key = await up.key(exp, strike, t.side);
+        // buying: option of the signal side; selling: the opposite option (bullish → sell PE), optional protective leg
+        const type: "CE" | "PE" = v.sell ? (t.side === "CE" ? "PE" : "CE") : t.side;
+        const strike = atmStrike(t.entry_spot), key = await up.key(exp, strike, type);
         if (!key) { rows.push({ ...base, expiry: exp, status: "SKIPPED", reason: `strike ${strike} not listed` }); continue; }
-        const c = await up.opt(key, t.date);
-        const pin = openAt(c, t.date, t.entry_min);
-        const pout = t.reason === "TIME" ? closeAt(c, t.date, "15:14") : openAt(c, t.date, t.exit_min);
-        if (pin == null || pout == null) { rows.push({ ...base, expiry: exp, status: "SKIPPED", reason: "no option prices" }); continue; }
-        rows.push({ ...base, expiry: exp, status: t.reason === "TIME" ? "TIME_EXIT" : "CROSS_EXIT", legs: { buy: { strike, key } },
-          entry_value: pin, exit_value: pout, pnl_rs: Math.round((pout - pin) * LOT - COST) });
+        const px = async (k: string) => {
+          const c = await up.opt(k, t.date);
+          return { pin: openAt(c, t.date, t.entry_min), pout: t.reason === "TIME" ? closeAt(c, t.date, "15:14") : openAt(c, t.date, t.exit_min) };
+        };
+        const main = await px(key);
+        if (main.pin == null || main.pout == null) { rows.push({ ...base, expiry: exp, status: "SKIPPED", reason: "no option prices" }); continue; }
+        let pnl = v.sell ? (main.pin - main.pout) * LOT - COST : (main.pout - main.pin) * LOT - COST;
+        const legs: Record<string, unknown> = { [v.sell ? "sell" : "buy"]: { strike, type, key, in: main.pin, out: main.pout } };
+        if (v.hedge) {
+          const hs = type === "PE" ? strike - v.hedge : strike + v.hedge, hk = await up.key(exp, hs, type);
+          const h = hk ? await px(hk) : null;
+          if (!hk || h?.pin == null || h?.pout == null) { rows.push({ ...base, expiry: exp, status: "SKIPPED", reason: "no hedge price" }); continue; }
+          pnl += (h.pout - h.pin) * LOT - COST;
+          legs.buy = { strike: hs, type, key: hk, in: h.pin, out: h.pout };
+        }
+        rows.push({ ...base, expiry: exp, status: t.reason === "TIME" ? "TIME_EXIT" : "CROSS_EXIT", legs,
+          entry_value: main.pin, exit_value: main.pout, pnl_rs: Math.round(pnl) });
       }
     }
     const tests = variants.map((v) => `ema_${v.name}`);
