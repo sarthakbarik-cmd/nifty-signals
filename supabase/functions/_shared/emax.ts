@@ -10,12 +10,15 @@
 import { aggregate, type Candle } from "./candles.ts";
 import { candleDate, candleSlot } from "./time.ts";
 
-export interface EmaCfg { name: string; tf: number; fast: number; slow: number; trend?: number; maxTrades?: number }
+export interface EmaCfg { name: string; tf: number; fast: number; slow: number; trend?: number; maxTrades?: number; carry?: boolean }
 export const EMA_VARIANTS: EmaCfg[] = [
   { name: "X1", tf: 5, fast: 9, slow: 21 },                 // classic 5-min 9/21
   { name: "X2", tf: 5, fast: 9, slow: 21, trend: 200 },     // + trade only with the 5-min EMA200 trend
   { name: "X3", tf: 15, fast: 9, slow: 21 },                // slower: 15-min 9/21
   { name: "X4", tf: 5, fast: 9, slow: 21, maxTrades: 3 },   // 5-min 9/21, max 3 trades a day
+  // added 30 Nov 2026 (owner's chart: 15-min EMA 20/50), rules fixed before testing
+  { name: "X5", tf: 15, fast: 20, slow: 50 },               // fresh 15-min 20/50 crossovers only
+  { name: "X6", tf: 15, fast: 20, slow: 50, carry: true },  // + every day at 09:30 take the side the EMAs already point to
 ];
 const START = "09:30", LAST_ENTRY = "14:45", EXIT = "15:15";
 
@@ -54,8 +57,10 @@ export function emaTrades(c1: Candle[], testDays: Set<string>, cfg: EmaCfg): XTr
     };
     if (end >= EXIT) { close(EXIT, "TIME"); continue; }
     if (pos && ((pos.side === "CE" && down) || (pos.side === "PE" && up))) close(end, "CROSS");
-    if ((up || down) && !pos && end >= START && end <= LAST_ENTRY && taken < (cfg.maxTrades ?? 99)) {
-      const side = up ? "CE" : "PE";
+    // carry: on the first bar ending at/after 09:30, with no trade yet today, take the side the EMAs point to
+    const carryNow: boolean = Boolean(cfg.carry) && !pos && taken === 0 && end >= START && end <= LAST_ENTRY && !(up || down);
+    if (((up || down) || carryNow) && !pos && end >= START && end <= LAST_ENTRY && taken < (cfg.maxTrades ?? 99)) {
+      const side: "CE" | "PE" = (up || (carryNow && f[i] > s[i])) ? "CE" : "PE";
       const trendOk = !tr || (side === "CE" ? b.c > tr[i] : b.c < tr[i]);
       if (trendOk) { pos = { side, date: d, entry_min: end, entry_spot: b.c }; taken++; }
     }

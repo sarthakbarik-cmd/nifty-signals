@@ -77,7 +77,9 @@ Deno.serve(async (req) => {
     const c1 = await up.nifty1m(addDays(from, -14), to);
     const testDays = new Set(c1.map((c) => c.t.slice(0, 10)).filter((d) => d >= from && d <= to));
     const rows: Record<string, unknown>[] = [];
-    for (const v of EMA_VARIANTS) {
+    const only = Array.isArray(body.only) ? (body.only as string[]) : null;
+    const variants = EMA_VARIANTS.filter((v) => !only || only.includes(v.name));
+    for (const v of variants) {
       for (const t of emaTrades(c1, testDays, v)) {
         const pts = Math.round((t.side === "CE" ? 1 : -1) * (t.exit_spot - t.entry_spot) * 100) / 100;
         const base = { test: `ema_${v.name}`, date: t.date, side: t.side, entry_time: t.entry_min, exit_day: t.date, exit_time: t.exit_min,
@@ -94,7 +96,7 @@ Deno.serve(async (req) => {
           entry_value: pin, exit_value: pout, pnl_rs: Math.round((pout - pin) * LOT - COST) });
       }
     }
-    const tests = EMA_VARIANTS.map((v) => `ema_${v.name}`);
+    const tests = variants.map((v) => `ema_${v.name}`);
     const del = await db.from("option_bt").delete().in("test", tests).gte("date", from).lte("date", to);
     if (del.error) throw new Error(del.error.message);
     for (let i = 0; i < rows.length; i += 500) { const ins = await db.from("option_bt").insert(rows.slice(i, i + 500)); if (ins.error) throw new Error(ins.error.message); }

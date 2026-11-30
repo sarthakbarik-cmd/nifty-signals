@@ -43,3 +43,12 @@ Deno.test("openAt: open of the decision minute, else last close before it", () =
   eq(openAt(c.filter((x) => !x.t.includes("T09:20")), "2026-11-27", "09:20"), 105);
   eq(openAt(c, "2026-11-28", "09:20"), null);
 });
+
+Deno.test("carry: takes the EMA side at 09:30 without a fresh cross, then stays in", () => {
+  const warm = day("2026-11-26", (i) => 23000 + i * 2);
+  const d = day("2026-11-27", (i) => 23760 + i * 0.5);
+  const all = [...warm, ...d], days = new Set(["2026-11-27"]);
+  eq(emaTrades(all, days, { name: "F", tf: 15, fast: 20, slow: 50 }).length, 0);
+  const c = emaTrades(all, days, { name: "C", tf: 15, fast: 20, slow: 50, carry: true });
+  eq(c.map((x) => [x.side, x.entry_min, x.exit_min, x.reason]), [["CE", "09:30", "15:15", "TIME"]]);
+});
