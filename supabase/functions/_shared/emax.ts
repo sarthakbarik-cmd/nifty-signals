@@ -91,3 +91,6 @@ export function openAt(c: Candle[], day: string, hhmm: string): number | null {
 //   Profit came from Feb–Jun 2026; Jul–Oct 2026 lost (choppy market). Not adopted yet — owner to decide.
 // X5/X6 (15-min EMA 20/50, real option prices, Dec 2025 – Nov 2026): X5 −₹588 / 108 trades (42% win, DD −₹47,749; +₹7,584 with −₹3,000 daily stop)
 //   X6 (carry) −₹88,330 / 348 trades (DD −₹1.37 lakh). Not adopted.
+// Selling the same signals (real prices, Dec 2025 – Nov 2026, 1 lot): S5 naked +₹20,852 / 108 (55% win, DD −₹37,790, worst trade −₹9,004)
+//   S5H (+200-pt hedge) −₹18,891 · S6 naked −₹24,922 (worst day −₹18,494) · S6H −₹90,789. Hedged selling (the only version that
+//   fits ₹50k) loses; naked S5 needs ~₹1.2–1.6 lakh margin per lot. Not adopted.
