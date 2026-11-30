@@ -4,7 +4,7 @@
 //   Dhan:   read positions · set the day's P&L Exit (loss / profit / kill switch)
 // It only makes OUTGOING HTTPS calls. Identity (random id + secret) is created on first start and stays on this server;
 // the owner pairs it from the dashboard by matching the 6-character code.
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const FN = "https://ukqwwlxerebcnhpqhmkm.supabase.co/functions/v1/trader";
 const STATE_DIR = Deno.env.get("NG_STATE") ?? "/var/lib/nifty-guard";
 const UPSTOX = "https://api.upstox.com";
@@ -139,7 +139,8 @@ async function main() {
         try {
           const r = await dhan(tokens.dhan.token, "/pnlExit", { method: "POST", body: JSON.stringify({ dhanClientId: tokens.dhan.client_id,
             profitValue: a.profitValue, lossValue: a.lossValue, productType: a.productType, enableKillSwitch: a.enableKillSwitch }) });
-          const ok = String(r.pnlExitStatus ?? "").toUpperCase() === "ACTIVE";
+          // Dhan replies e.g. {"message":"PnlBase Exit added successfully"}; older docs show pnlExitStatus "ACTIVE"
+          const ok = String(r.pnlExitStatus ?? "").toUpperCase() === "ACTIVE" || /success/i.test(String(r.message ?? r.status ?? ""));
           results.push({ broker: "dhan", type: a.type, ok, detail: r.message ?? JSON.stringify(r).slice(0, 160) });
           log("dhan pnlExit", JSON.stringify(r));
         } catch (e) { results.push({ broker: "dhan", type: a.type, ok: false, detail: (e as Error).message }); log("dhan action failed", (e as Error).message); }
