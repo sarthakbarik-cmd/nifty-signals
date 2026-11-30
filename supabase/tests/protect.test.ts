@@ -1,4 +1,4 @@
-import { dhanDecide, type UpDay, upstoxDecide } from "../functions/_shared/protect.ts";
+import { dhanDecide, type DhanDay, type UpDay, upstoxDecide } from "../functions/_shared/protect.ts";
 import { eq, ok } from "./helpers.ts";
 
 const day = (): UpDay => ({ date: "2026-11-30", alerts: [], mode: "NORMAL" });
@@ -48,9 +48,24 @@ Deno.test("Upstox: equity positions count in P&L but are never exited; locked da
   eq(upstoxDecide(d, [P("1", 65, -5000)]).actions, []);
 });
 
-Deno.test("Dhan: nudges only; P&L Exit is set once a day", () => {
+Deno.test("Dhan: nudges; P&L Exit is set once a day; no auto-exit unless switched on", () => {
   const d = { date: "2026-11-30", alerts: [] as string[] };
-  const s = dhanDecide(d, [{ realizedProfit: -1000, unrealizedProfit: -700, netQty: 65 }]);
-  eq([s.pnl, s.alerts, s.setPnlExit], [-1700, ["L50"], true]);
+  const s = dhanDecide(d, [{ realizedProfit: -1000, unrealizedProfit: -700, netQty: 65, exchangeSegment: "NSE_FNO" }]);
+  eq([s.pnl, s.alerts, s.setPnlExit, s.actions], [-1700, ["L50"], true, []]);
   eq(dhanDecide({ ...d, pnl_exit_set: true }, []).setPnlExit, false);
+  const off = dhanDecide({ date: "2026-11-30", alerts: [] }, [{ unrealizedProfit: -3600, netQty: 65, exchangeSegment: "NSE_FNO" }], undefined, false);
+  eq([off.alerts, off.actions], [["L50", "L80"], []]);
+});
+
+Deno.test("Dhan backup: loss limit → exit all F&O until flat → kill switch; equity never exited", () => {
+  const d: DhanDay = { date: "2026-12-01", alerts: [] };
+  const fo = (q: number, u: number) => ({ realizedProfit: 0, unrealizedProfit: u, netQty: q, exchangeSegment: "NSE_FNO", securityId: "1" });
+  let s = dhanDecide(d, [fo(75, -3100)], undefined, true);
+  eq([s.alerts, s.actions, d.mode], [["L50", "L80", "LOSS"], [{ type: "EXIT_ALL" }], "LOSS_EXIT"]);
+  s = dhanDecide(d, [fo(75, -3150)], undefined, true); // still open: keep exiting, no repeat alert
+  eq([s.alerts, s.actions], [[], [{ type: "EXIT_ALL" }]]);
+  s = dhanDecide(d, [fo(0, -3200), { netQty: 10, unrealizedProfit: 50, exchangeSegment: "NSE_EQ" }], undefined, true);
+  eq(s.actions, [{ type: "KILL_SWITCH" }]);
+  d.mode = "LOCKED";
+  eq(dhanDecide(d, [fo(75, -5000)], undefined, true).actions, []);
 });

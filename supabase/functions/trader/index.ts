@@ -234,9 +234,23 @@ async function execSync(body: Record<string, any>) {
     await log(r.ok ? "info" : "error", `executor ${r.broker} ${r.type}: ${r.ok ? "ok" : "FAILED"} ${r.detail ?? ""}`.trim());
     if (r.broker === "dhan" && r.type === "SET_PNL_EXIT") {
       const dd = (await cfg<DhanDay>("protect_dhan")) ?? { date, alerts: [] };
-      if (r.ok) { dd.pnl_exit_set = true; await telegram(`✅ Dhan P&L Exit set for today: loss ₹${cfgP.loss_limit.toLocaleString("en-IN")} · profit ₹${cfgP.target.toLocaleString("en-IN")} · kill switch ON. Dhan will exit and lock automatically.`); }
+      if (r.ok) { dd.pnl_exit_set = true; await telegram(`✅ Dhan P&L Exit set for today: loss ₹${cfgP.loss_limit.toLocaleString("en-IN")} · profit ₹${cfgP.target.toLocaleString("en-IN")} · kill switch ON${r.detail?.startsWith("[") ? ` · products ${r.detail.split("]")[0].slice(1)}` : ""}. Backup: if Dhan's own exit misses, this server exits your Dhan F&O positions at −₹${cfgP.loss_limit.toLocaleString("en-IN")}.`); }
       else dd.fail_at = Date.now(); // retry after a minute, not every 5 s
       if (!r.ok && !dd.alerts.includes("PNL_EXIT_FAIL")) { dd.alerts.push("PNL_EXIT_FAIL"); await telegram(`⚠️ Couldn't set Dhan P&L Exit: ${(r.detail ?? "").slice(0, 160)}. Please set it in the Dhan app (Profile → Trader's Controls → P&L Exit).`); }
+      await setCfg("protect_dhan", dd);
+    }
+    if (r.broker === "dhan" && r.type === "EXIT_ALL" && !r.ok) {
+      const dd = (await cfg<DhanDay>("protect_dhan")) ?? { date, alerts: [] };
+      if (!dd.alerts.includes("EXIT_FAIL")) { dd.alerts.push("EXIT_FAIL"); await setCfg("protect_dhan", dd);
+        await telegram(`⚠️ Dhan: couldn't exit your F&O positions automatically (${(r.detail ?? "").slice(0, 140)}). Please exit them in the Dhan app NOW.`); }
+    }
+    if (r.broker === "dhan" && r.type === "KILL_SWITCH") {
+      const dd = (await cfg<DhanDay>("protect_dhan")) ?? { date, alerts: [] };
+      if (r.ok) { dd.mode = "LOCKED"; await telegram(`🔒 Dhan F&O LOCKED (Kill Switch ON) at ${hhmm} — no new trades today.`); }
+      else {
+        dd.ks_fail_at = Date.now();
+        if (!dd.alerts.includes("KS_FAIL")) { dd.alerts.push("KS_FAIL"); await telegram(`⚠️ Dhan: positions are closed but the Kill Switch couldn't be switched on (${(r.detail ?? "").slice(0, 140)}). Please switch it on in the Dhan app.`); }
+      }
       await setCfg("protect_dhan", dd);
     }
     if (r.broker === "upstox" && !r.ok) await telegram(`⚠️ Upstox ${r.type} failed: ${(r.detail ?? "").slice(0, 160)}. Please exit your F&O positions manually now.`);
@@ -267,11 +281,16 @@ async function execSync(body: Record<string, any>) {
   if (dt && Array.isArray(body.dhan_positions)) {
     let dd = await cfg<DhanDay>("protect_dhan");
     if (!dd || dd.date !== date) dd = { date, alerts: [] };
-    const s = dhanDecide(dd, body.dhan_positions as DhanPos[], cfgP);
+    // backup auto-exit switches on from settings.dhan_autoexit_from (owner chose to stay manual on 30 Nov 2026)
+    const from = String(((await cfg<Record<string, any>>("settings")) ?? {}).dhan_autoexit_from ?? "");
+    const s = dhanDecide(dd, body.dhan_positions as DhanPos[], cfgP, Boolean(from) && date >= from);
     for (const a of s.alerts) await telegram(protectMessage("Dhan", a, s.pnl, cfgP));
+    for (const a of s.actions) if (a.type === "EXIT_ALL" || !(dd.ks_fail_at && Date.now() - dd.ks_fail_at < 60_000)) out.actions.dhan.push(a);
     if (s.setPnlExit && ist(new Date(dt.saved_at)).date === date && !(dd.fail_at && Date.now() - dd.fail_at < 60_000)) {
       // Dhan wants the loss as a negative amount (e.g. -3000) and the profit as a positive one
-      out.actions.dhan.push({ type: "SET_PNL_EXIT", profitValue: Math.abs(cfgP.target), lossValue: -Math.abs(cfgP.loss_limit), productType: ["INTRADAY"], enableKillSwitch: true });
+      // all product types: carry-forward (MARGIN/NRML) option trades are not covered by an INTRADAY-only exit
+      out.actions.dhan.push({ type: "SET_PNL_EXIT", profitValue: Math.abs(cfgP.target), lossValue: -Math.abs(cfgP.loss_limit),
+        productType: ["INTRADAY", "DELIVERY"], productTypeFallbacks: [["INTRADAY", "MARGIN"], ["INTRADAY", "DELIVERY", "MARGIN"]], enableKillSwitch: true });
     }
     dd.at = hhmm;
     await setCfg("protect_dhan", dd);

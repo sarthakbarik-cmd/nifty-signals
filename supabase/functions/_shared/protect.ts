@@ -56,17 +56,32 @@ export function upstoxDecide(day: UpDay, positions: UpPos[], cfg: ProtectCfg = P
   return { pnl, openFo: open.length, alerts, actions, lockNow };
 }
 
-export interface DhanDay { date: string; alerts: string[]; pnl_exit_set?: boolean; token_bad?: boolean; fail_at?: number; pnl?: number; at?: string }
-export interface DhanPos { realizedProfit?: number; unrealizedProfit?: number; netQty?: number }
+export interface DhanDay {
+  date: string; alerts: string[]; pnl_exit_set?: boolean; token_bad?: boolean; fail_at?: number; pnl?: number; at?: string;
+  mode?: "NORMAL" | "LOSS_EXIT" | "LOCKED"; ks_fail_at?: number;
+}
+export interface DhanPos { realizedProfit?: number; unrealizedProfit?: number; netQty?: number; exchangeSegment?: string; securityId?: string }
+export type DhanAction = { type: "EXIT_ALL" } | { type: "KILL_SWITCH" };
+export const isDhanFo = (p: DhanPos) => p.exchangeSegment === "NSE_FNO" || p.exchangeSegment === "BSE_FNO";
 
-export function dhanDecide(day: DhanDay, positions: DhanPos[], cfg: ProtectCfg = PROTECT_DEFAULTS) {
+/**
+ * Dhan: −50 % / −80 % nudges; P&L Exit is set once a day (Dhan's own exit);
+ * backup (when `autoExit`): at the loss limit → exit every open F&O position (after cancelling pending F&O orders),
+ * then switch on Dhan's Kill Switch once flat. Never opens a position.
+ */
+export function dhanDecide(day: DhanDay, positions: DhanPos[], cfg: ProtectCfg = PROTECT_DEFAULTS, autoExit = false) {
   const pnl = Math.round(positions.reduce((a, p) => a + (Number(p.realizedProfit) || 0) + (Number(p.unrealizedProfit) || 0), 0));
+  const open = positions.filter((p) => isDhanFo(p) && Number(p.netQty) !== 0);
   const alerts: string[] = [];
+  const actions: DhanAction[] = [];
   const fire = (k: string) => { if (!day.alerts.includes(k)) { day.alerts.push(k); alerts.push(k); } };
   day.pnl = pnl;
+  day.mode ??= "NORMAL";
   if (pnl <= -0.5 * cfg.loss_limit) fire("L50");
   if (pnl <= -0.8 * cfg.loss_limit) fire("L80");
-  return { pnl, alerts, setPnlExit: !day.pnl_exit_set };
+  if (autoExit && day.mode === "NORMAL" && pnl <= -cfg.loss_limit) { day.mode = "LOSS_EXIT"; fire("LOSS"); }
+  if (day.mode === "LOSS_EXIT") actions.push(open.length ? { type: "EXIT_ALL" } : { type: "KILL_SWITCH" });
+  return { pnl, openFo: open.length, alerts, actions, setPnlExit: !day.pnl_exit_set };
 }
 
 const rs = (x: number) => `${x < 0 ? "−" : "+"}₹${Math.abs(x).toLocaleString("en-IN")}`;

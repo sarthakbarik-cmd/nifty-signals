@@ -130,3 +130,6 @@ cd supabase && deno test --allow-read tests/
 - Upstox rules: −₹3,000 → cancel + exit all F&O → Kill Switch. +₹1,500 → open trades may run, any new F&O position is exited, P&L back to +₹1,000 → exit all → lock.
 - Dhan: paste the daily access token on the dashboard (Practice tab); the server sets P&L Exit (loss ₹3,000 / profit ₹1,500, kill switch ON).
 - Pairing: the server prints a 6-character code; approve the matching code on the dashboard. If the server goes silent for 90 s, Telegram warns and the 1-minute watcher covers alerts + Kill Switch.
+- Dhan backup (from `settings.dhan_autoexit_from`, set to 2026-12-01): Dhan's own P&L Exit covers INTRADAY only by default and missed a
+  carry-forward option trade on 30 Nov 2026, so the server now also acts at −₹3,000 on Dhan: cancel pending F&O orders → exit all F&O
+  positions (MARKET, tag `nifty-guard-exit`) → Dhan Kill Switch once flat. P&L Exit is now requested for all product types.
