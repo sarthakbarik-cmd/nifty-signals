@@ -38,8 +38,9 @@ class Up {
   calls = 0;
   constructor(private token: string) {}
   async get(path: string): Promise<any> {
-    for (let a = 0; a < 3; a++) {
-      if (a) await new Promise((r) => setTimeout(r, 1200 * a));
+    for (let a = 0; a < 6; a++) {
+      // pace requests (Upstox rate limits) and back off harder after a 429
+      await new Promise((r) => setTimeout(r, a ? 2000 * a : 120));
       this.calls++;
       const r = await fetch(`https://api.upstox.com${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${this.token}` } });
       const t = await r.text();
