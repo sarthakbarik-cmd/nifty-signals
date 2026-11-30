@@ -56,7 +56,7 @@ export function upstoxDecide(day: UpDay, positions: UpPos[], cfg: ProtectCfg = P
   return { pnl, openFo: open.length, alerts, actions, lockNow };
 }
 
-export interface DhanDay { date: string; alerts: string[]; pnl_exit_set?: boolean; token_bad?: boolean; pnl?: number; at?: string }
+export interface DhanDay { date: string; alerts: string[]; pnl_exit_set?: boolean; token_bad?: boolean; fail_at?: number; pnl?: number; at?: string }
 export interface DhanPos { realizedProfit?: number; unrealizedProfit?: number; netQty?: number }
 
 export function dhanDecide(day: DhanDay, positions: DhanPos[], cfg: ProtectCfg = PROTECT_DEFAULTS) {
