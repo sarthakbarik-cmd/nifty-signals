@@ -39,13 +39,15 @@ class Up {
   failed = 0;
   constructor(private token: string) {}
   async get(path: string): Promise<any> {
-    for (let a = 0; a < 4; a++) {
-      // pace requests (Upstox rate limits) and back off harder after a 429
-      await new Promise((r) => setTimeout(r, a ? 2000 * a : 120));
+    let errs = 0;
+    for (let a = 0; a < 5; a++) {
+      // pace requests; back off on 429 (rate limit), but give up after one retry on a server error
+      await new Promise((r) => setTimeout(r, a ? 1500 * a : 120));
       this.calls++;
       const r = await fetch(`https://api.upstox.com${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${this.token}` } });
       const t = await r.text();
-      if (r.status === 429 || r.status >= 500) continue;
+      if (r.status === 429) continue;
+      if (r.status >= 500) { if (++errs >= 2) break; continue; }
       if (r.status !== 200) throw new Error(`HTTP ${r.status} ${path.slice(0, 120)}: ${t.slice(0, 160)}`);
       return JSON.parse(t);
     }
@@ -96,9 +98,13 @@ Deno.serve(async (req) => {
     const n1 = await up.nifty1m(from, addDays(to, 7));
     const days = [...new Set(n1.map((c) => ist(c.t).d))].sort();
     const rows: Record<string, unknown>[] = [];
+    const started = Date.now();
+    let doneThrough = "";
     for (let i = 0; i < days.length - 1; i++) {
       const d = days[i], nd = days[i + 1];
       if (d < from || d > to) continue;
+      if (Date.now() - started > 120_000) break; // time guard: save what is done, the caller re-runs the rest
+      doneThrough = d;
       const base = { test: "btst", date: d, side: "STRANGLE", entry_time: "15:28", exit_day: nd, exit_time: "09:16" };
       const exp = expiries.find((e) => e > d);
       if (!exp) { rows.push({ ...base, status: "SKIPPED", reason: "no expired-contract data" }); continue; }
@@ -136,14 +142,14 @@ Deno.serve(async (req) => {
         exit_value: Math.round((L.CE.out + L.PE.out) * 100) / 100, pnl_rs: Math.round(pnl),
         extra: { spot, next_open: priceAt(n1, nd, "09:16"), gap_pts: Math.round(((priceAt(n1, nd, "09:16") ?? spot) - spot) * 100) / 100 } });
     }
-    const del = await db.from("option_bt").delete().eq("test", "btst").gte("date", from).lte("date", to);
+    const del = await db.from("option_bt").delete().eq("test", "btst").gte("date", from).lte("date", doneThrough || from);
     if (del.error) throw new Error(del.error.message);
     if (rows.length) { const ins = await db.from("option_bt").insert(rows); if (ins.error) throw new Error(ins.error.message); }
     const done = rows.filter((r) => r.status === "CLOSED");
     const summary = { days: done.length, skipped: rows.length - done.length, wins: done.filter((r) => (r.pnl_rs as number) > 0).length,
-      pnl: done.reduce((a, r) => a + (r.pnl_rs as number), 0), api_calls: up.calls, failed_fetches: up.failed };
+      pnl: done.reduce((a, r) => a + (r.pnl_rs as number), 0), api_calls: up.calls, failed_fetches: up.failed, done_through: doneThrough };
     await db.from("logs").insert({ job: "btstbt", level: "info", message: `btstbt ${from}..${to}`, data: summary });
-    return json({ from, to, summary });
+    return json({ from, to, done_through: doneThrough, summary });
   } catch (e) {
     await db.from("logs").insert({ job: "btstbt", level: "error", message: `btstbt ${from}..${to} failed: ${(e as Error).message}` });
     return json({ error: (e as Error).message }, 500);
