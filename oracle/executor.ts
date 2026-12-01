@@ -4,7 +4,7 @@
 //   Dhan:   read positions · set the day's P&L Exit (loss / profit / kill switch)
 // It only makes OUTGOING HTTPS calls. Identity (random id + secret) is created on first start and stays on this server;
 // the owner pairs it from the dashboard by matching the 6-character code.
-const VERSION = "1.2.0";
+const VERSION = "1.2.1";
 const FN = "https://ukqwwlxerebcnhpqhmkm.supabase.co/functions/v1/trader";
 const STATE_DIR = Deno.env.get("NG_STATE") ?? "/var/lib/nifty-guard";
 const UPSTOX = "https://api.upstox.com";
@@ -152,7 +152,8 @@ async function main() {
           if (sig !== fillSig || Date.now() - fillAt > 60_000) {
             try {
               fills = (((await up(tokens.upstox, "/v2/order/trades/get-trades-for-day")).data ?? []) as Json[]).map((f) => ({ instrument_token: f.instrument_token,
-                transaction_type: f.transaction_type, quantity: f.quantity, time: f.exchange_timestamp ?? f.order_timestamp }));
+                transaction_type: f.transaction_type, quantity: f.quantity, time: f.exchange_timestamp ?? f.order_timestamp, price: f.average_price,
+                symbol: f.trading_symbol }));
               fillSig = sig; fillAt = Date.now();
             } catch (e) { log("fills failed", (e as Error).message); }
           }

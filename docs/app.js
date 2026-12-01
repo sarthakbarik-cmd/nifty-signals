@@ -832,9 +832,12 @@ function renderPracticeState(st) {
   $("g-status").textContent = locked ? "🔒 F&O locked" : "🟢 watching";
   $("g-kpis").innerHTML = [
     kpi("Real P&L today", day ? rs(day.pnl ?? 0) : "–", (day?.pnl ?? 0) >= 0 ? "up" : "down"),
+    kpi("Loss cap today", `−₹${num(day?.cap ?? lim.loss_limit, 0)}${day?.cap != null && day.cap < lim.loss_limit ? " (good-day rule)" : ""}`),
     kpi("Trades today", `${day?.trades ?? 0} / ${lim.max_trades}`),
     kpi("Best today", day ? rs(day.peak ?? 0) : "–", (day?.peak ?? 0) > 0 ? "up" : ""),
     kpi("Profit floor", day?.floor != null ? `+₹${num(day.floor, 0)}` : `from +₹${num(lim.target, 0)}`),
+    kpi("Month so far", day?.mtd != null ? `${rs(Math.round(day.mtd + (day.pnl ?? 0)))} / +₹${num(lim.month_target ?? 15000, 0)}` : "–",
+      day?.mtd != null && day.mtd + (day.pnl ?? 0) < 0 ? "down" : "up"),
     kpi("Last check", day?.at ?? "–"),
     kpi("Lock", g.lock ? `since ${fmtTime(g.lock.locked_at)} · unlocks next trading morning` : "none"),
   ].join("");
@@ -842,7 +845,7 @@ function renderPracticeState(st) {
 }
 
 // Real-account rules (server sends the live values; these are only fallbacks for display)
-const GUARD_DEFAULTS = { loss_limit: 2000, target: 1500, floor_pct: 0.7, trade_stop: 1000, max_trades: 3 };
+const GUARD_DEFAULTS = { loss_limit: 2000, target: 1500, floor_pct: 0.7, trade_stop: 1000, max_trades: 3, month_target: 15000 };
 
 // ---------- Level 2 auto-protect (Oracle executor pairing; Upstox only)
 function renderProtect(st) {
@@ -896,7 +899,7 @@ async function loadOverview() {
     const g = gs.guard ?? {}, lim = { ...GUARD_DEFAULTS, ...(g.limits ?? {}) };
     const day = g.day && g.day.date === gs.date ? g.day : null, pnl = day?.pnl ?? 0;
     tiles[2] = tile("Today · real account", day ? rupee(pnl) : "₹0",
-      `${day?.trades ?? 0}/${lim.max_trades} trades · cap −₹${num(lim.loss_limit, 0)} · ${pnl < 0 ? Math.min(100, Math.round((-pnl / lim.loss_limit) * 100)) : 0}% used`, pnl >= 0 ? "up" : "down");
+      `${day?.trades ?? 0}/${lim.max_trades} trades · cap −₹${num(day?.cap ?? lim.loss_limit, 0)} · ${pnl < 0 ? Math.min(100, Math.round((-pnl / (day?.cap ?? lim.loss_limit)) * 100)) : 0}% used`, pnl >= 0 ? "up" : "down");
     tiles[3] = tile("Practice desk", rupee(gs.realised ?? 0), `${gs.trades.length} trade${gs.trades.length === 1 ? "" : "s"} today · balance ₹${num(gs.account?.balance ?? 0, 0)}`, (gs.realised ?? 0) >= 0 ? "up" : "down");
     const pr = gs.protect ?? {}, up = pr.up && pr.up.date === gs.date ? pr.up : null;
     const ex = (pr.executors ?? []).find((e) => e.paired);
@@ -906,7 +909,8 @@ async function loadOverview() {
     const ago = ex?.last_seen ? Math.round((Date.now() - Date.parse(ex.last_seen)) / 1000) : null;
     $("ov-guard").innerHTML = [
       ["Upstox", mode],
-      ["Today's rules", `cap −₹${num(lim.loss_limit, 0)} · −₹${num(lim.trade_stop, 0)}/trade · max ${lim.max_trades} trades`],
+      ["Today's rules", `cap −₹${num(day?.cap ?? lim.loss_limit, 0)} · −₹${num(lim.trade_stop, 0)}/trade · max ${lim.max_trades} trades`],
+      ["Month so far", day?.month_lock ? `<span class="down">🔒 locked for the month</span>` : day?.mtd != null ? `${rs(Math.round(day.mtd + (day.pnl ?? 0)))} of +₹${num(lim.month_target ?? 15000, 0)}` : "–"],
       ["Profit floor", day?.floor != null ? `<span class="up">+₹${num(day.floor, 0)}</span> (best +₹${num(day.peak ?? 0, 0)})` : `starts at +₹${num(lim.target, 0)}`],
       ["Guard server", !ex ? `<span class="warn">not paired</span>` : ago == null ? "paired" : ago < 120 ? `checked ${ago}s ago` : ago < 5400 ? `checked ${Math.round(ago / 60)} min ago` : `last seen ${esc(fmtTime(ex.last_seen))}`],
     ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");

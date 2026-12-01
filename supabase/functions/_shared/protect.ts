@@ -7,16 +7,40 @@
 //    (never below +₹1,000); trading may continue; P&L back at the floor → exit all + lock
 //  − max 3 trades a day (a trade = a position opened from flat): after the 3rd, no new F&O positions (any new one is
 //    exited at once) and F&O locks as soon as you are flat
+// Step 1b (1 Dec 2026, defaults):
+//  − good-day rule: after a day of ≥ +₹1,500, today's loss cap = min(normal cap, 50% of yesterday's profit), never below ₹500
+//  − monthly target lock: once the month (closed days + today) reaches +₹15,000, no new F&O trades for the rest of the month
+//    (open trades may finish; F&O locks once flat and stays locked until the 1st)
+//  − give-back lock: once the month has been ≥ +₹5,000, falling 30% below its best → exit all + lock for the rest of the month
+//  − while locked, any new F&O position (e.g. after switching the Kill Switch off by hand) is exited at once
 //  Dhan − removed 1 Dec 2026 (owner: Dhan is investing-only, F&O switched off there).
 // Never opens a position. The only orders ever sent are exits of existing positions.
 
-export interface ProtectCfg { loss_limit: number; target: number; floor: number; floor_pct: number; trade_stop: number; max_trades: number }
-export const PROTECT_DEFAULTS: ProtectCfg = { loss_limit: 2000, target: 1500, floor: 1000, floor_pct: 0.7, trade_stop: 1000, max_trades: 3 };
+export interface ProtectCfg {
+  loss_limit: number; target: number; floor: number; floor_pct: number; trade_stop: number; max_trades: number;
+  good_day: number; good_pct: number; cap_min: number; month_target: number; giveback_pct: number; giveback_min: number;
+}
+export const PROTECT_DEFAULTS: ProtectCfg = { loss_limit: 2000, target: 1500, floor: 1000, floor_pct: 0.7, trade_stop: 1000, max_trades: 3,
+  good_day: 1500, good_pct: 0.5, cap_min: 500, month_target: 15000, giveback_pct: 0.3, giveback_min: 5000 };
+export type MonthLock = "MONTH_TARGET" | "GIVEBACK";
+
+/** Today's daily loss cap: tighter after a good day (risk at most half of yesterday's profit). */
+export function dayCap(yesterday: number | null | undefined, cfg: ProtectCfg = PROTECT_DEFAULTS): number {
+  if (yesterday == null || yesterday < cfg.good_day) return cfg.loss_limit;
+  return Math.max(cfg.cap_min, Math.min(cfg.loss_limit, Math.round(cfg.good_pct * yesterday)));
+}
+/** Month so far from closed days (oldest first): total and best running total. */
+export function monthStats(dayPnls: number[]): { mtd: number; peak: number } {
+  let mtd = 0, peak = 0;
+  for (const p of dayPnls) { mtd += p; peak = Math.max(peak, mtd); }
+  return { mtd, peak };
+}
 
 export type Mode = "NORMAL" | "LOSS_EXIT" | "TARGET_PROTECT" | "FLOOR_EXIT" | "LOCKED";
 export interface UpDay {
   date: string; alerts: string[]; mode: Mode; allowed?: Record<string, number>; pnl?: number; at?: string;
   peak?: number; trades?: number; maxed?: boolean; sig?: string; trades_at?: number;
+  cap?: number; yday?: number | null; mtd?: number; mpeak?: number; month_lock?: MonthLock | null; nfills?: number;
 }
 export interface UpPos { instrument_token: string; quantity: number; pnl: number; unrealised?: number; realised?: number }
 export type Action = { type: "EXIT_ALL" } | { type: "EXIT"; keys: string[] };
@@ -38,7 +62,8 @@ export function countTrades(fills: { instrument_token: string; transaction_type:
   return n;
 }
 
-/** One decision step for Upstox. Mutates `day`. `trades` = today's trade count when known (else the last known one is kept). */
+/** One decision step for Upstox. Mutates `day`. `trades` = today's trade count when known (else the last known one is kept).
+ *  `cfg.loss_limit` should already be today's cap (see dayCap). */
 export function upstoxDecide(day: UpDay, positions: UpPos[], cfg: ProtectCfg = PROTECT_DEFAULTS, trades?: number) {
   const pnl = Math.round(positions.reduce((a, p) => a + (Number(p.pnl) || 0), 0));
   const fo = positions.filter((p) => isFo(p.instrument_token));
@@ -48,8 +73,22 @@ export function upstoxDecide(day: UpDay, positions: UpPos[], cfg: ProtectCfg = P
   const fire = (k: string) => { if (!day.alerts.includes(k)) { day.alerts.push(k); alerts.push(k); } };
   day.pnl = pnl;
   if (trades != null) day.trades = trades;
-  if (day.mode === "LOCKED") return { pnl, openFo: open.length, alerts, actions, lockNow: false };
+  if (day.mode === "LOCKED") {
+    // locked (day or month): a position that wasn't there when F&O locked means the Kill Switch was switched off by hand → close it
+    if (day.allowed) {
+      const fresh = fo.filter((p) => Math.abs(Number(p.quantity)) > (day.allowed![p.instrument_token] ?? 0)).map((p) => p.instrument_token);
+      if (fresh.length) { actions.push({ type: "EXIT", keys: fresh }); fire("OVERRIDE"); }
+    }
+    return { pnl, openFo: open.length, alerts, actions, lockNow: false };
+  }
   day.peak = Math.max(day.peak ?? 0, pnl);
+  // month: closed days (day.mtd) + today
+  if (day.mtd != null && !day.month_lock && (day.mode === "NORMAL" || day.mode === "TARGET_PROTECT")) {
+    const month = day.mtd + pnl;
+    day.mpeak = Math.max(day.mpeak ?? 0, month);
+    if (month >= cfg.month_target) { day.month_lock = "MONTH_TARGET"; fire("MONTH_TARGET"); }
+    else if (day.mpeak >= cfg.giveback_min && month <= (1 - cfg.giveback_pct) * day.mpeak) { day.month_lock = "GIVEBACK"; day.mode = "FLOOR_EXIT"; fire("GIVEBACK"); }
+  }
 
   if (day.mode === "NORMAL" || day.mode === "TARGET_PROTECT") {
     if (pnl <= -0.5 * cfg.loss_limit) fire("L50");
@@ -67,10 +106,10 @@ export function upstoxDecide(day: UpDay, positions: UpPos[], cfg: ProtectCfg = P
       if (u <= -cfg.trade_stop) { exitKeys.add(p.instrument_token); fire(`STOP:${p.instrument_token}`); }
     }
     // max trades: after the Nth trade no new positions; snapshot what is allowed to stay open
-    if (!day.maxed && (day.trades ?? 0) >= cfg.max_trades) {
+    if (!day.maxed && ((day.trades ?? 0) >= cfg.max_trades || day.month_lock === "MONTH_TARGET")) {
       day.maxed = true;
       day.allowed = Object.fromEntries(open.map((p) => [p.instrument_token, Math.abs(Number(p.quantity))]));
-      fire("MAX_TRADES");
+      if (!day.month_lock) fire("MAX_TRADES");
     }
     if (day.maxed) {
       const allowed = day.allowed ?? {};
@@ -101,7 +140,40 @@ export function protectMessage(broker: "Upstox", kind: string, pnl: number, cfg:
     case "TARGET": return `🎯 ${broker}: today ${rs(pnl)} — profit protection is ON. No cap: keep going, but if P&L falls to 70% of today's best (now +₹${F(floorFor(Math.max(peak, pnl), cfg))}) everything is closed and F&O locks.`;
     case "FLOOR": return `🔐 ${broker}: P&L fell to the profit floor (${rs(pnl)}, 70% of today's best +₹${F(peak)}). Exiting all F&O positions and locking.`;
     case "MAX_TRADES": return `🔢 ${broker}: trade ${cfg.max_trades} of ${cfg.max_trades} taken. No new F&O trades today — F&O locks as soon as you are flat.`;
-    case "NEW_AFTER_MAX": return `⛔ ${broker}: a new F&O position after the ${cfg.max_trades}-trade limit — it is being closed. Practise on the Practice Desk instead.`;
+    case "MONTH_TARGET": return `🏆 ${broker}: MONTH TARGET REACHED — the month is now above +₹${F(cfg.month_target)} (today ${rs(pnl)}). No new F&O trades for the rest of the month; F&O locks once you are flat and stays locked until the 1st. Practice Desk stays open.`;
+    case "GIVEBACK": return `📉 ${broker}: the month has given back ${Math.round(cfg.giveback_pct * 100)}% from its best. Exiting all F&O positions and locking F&O for the rest of the month. Practice Desk stays open.`;
+    case "OVERRIDE": return `⛔ ${broker}: F&O is locked, but a new F&O position appeared (was the Kill Switch switched off?). It is being closed.`;
+    case "NEW_AFTER_MAX": return `⛔ ${broker}: a new F&O position after the no-new-trades point (${cfg.max_trades}-trade limit or monthly target) — it is being closed. Practise on the Practice Desk instead.`;
     default: return `${broker}: ${kind}`;
   }
+}
+
+export interface Fill { instrument_token: string; transaction_type: string; quantity: number; time?: string; price?: number; symbol?: string }
+export interface RoundTrip {
+  seq: number; instrument_token: string; symbol: string; side: "LONG" | "SHORT"; qty: number;
+  entry_at: string; exit_at: string | null; entry_price: number; exit_price: number | null; pnl: number | null; status: "CLOSED" | "OPEN";
+}
+/** Today's fills → round-trip trades (a trade opens from flat and ends back at flat; a flip closes one and opens the next). Gross P&L. */
+export function buildTrades(fills: Fill[]): RoundTrip[] {
+  type S = { net: number; side: "LONG" | "SHORT"; inQ: number; inV: number; outQ: number; outV: number; at: string; sym: string };
+  const st = new Map<string, S>(), out: Omit<RoundTrip, "seq">[] = [];
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const close = (k: string, s: S, at: string | null, open: boolean) => out.push({ instrument_token: k, symbol: s.sym, side: s.side, qty: s.inQ, entry_at: s.at,
+    exit_at: open ? null : at, entry_price: r2(s.inV / s.inQ), exit_price: s.outQ ? r2(s.outV / s.outQ) : null,
+    pnl: open ? null : Math.round(s.side === "LONG" ? s.outV - s.inV : s.inV - s.outV), status: open ? "OPEN" : "CLOSED" });
+  for (const f of [...fills].filter((x) => isFo(String(x.instrument_token))).sort((a, b) => String(a.time ?? "").localeCompare(String(b.time ?? "")))) {
+    const k = String(f.instrument_token), px = Number(f.price) || 0, at = String(f.time ?? "");
+    let q = (String(f.transaction_type).toUpperCase() === "BUY" ? 1 : -1) * Math.abs(Number(f.quantity));
+    while (q !== 0) {
+      let s = st.get(k);
+      if (!s || s.net === 0) { s = { net: 0, side: q > 0 ? "LONG" : "SHORT", inQ: 0, inV: 0, outQ: 0, outV: 0, at, sym: String(f.symbol ?? k) }; st.set(k, s); }
+      const adding = (s.side === "LONG") === (q > 0);
+      const take = adding ? Math.abs(q) : Math.min(Math.abs(q), Math.abs(s.net));
+      if (adding) { s.inQ += take; s.inV += take * px; } else { s.outQ += take; s.outV += take * px; }
+      s.net += Math.sign(q) * take; q -= Math.sign(q) * take;
+      if (s.net === 0) { close(k, s, at, false); st.delete(k); }
+    }
+  }
+  for (const [k, s] of st) if (s.net !== 0) close(k, s, null, true);
+  return out.sort((a, b) => a.entry_at.localeCompare(b.entry_at)).map((t, i) => ({ seq: i + 1, ...t }));
 }
