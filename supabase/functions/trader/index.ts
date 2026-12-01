@@ -6,7 +6,8 @@
 //                        exec_approve {id} | exec_revoke {id} | feed_url | chart {key, days}
 // Scheduler (x-cron-secret): guard — every minute 08:45–15:30 IST: morning unlock, server heartbeat check,
 //                        practice backup tick, and the 1-minute Upstox watcher ONLY while the Oracle server is offline.
-//                        journal — 15:40 IST: today's real Upstox result + round-trip trades → real_days / real_trades.
+//                        journal — 15:40 IST: today's real Upstox result + round-trip trades → real_days / real_trades,
+//                        then the end-of-day Telegram report (real · paper · Practice Desk). report {date?} re-sends it.
 // Oracle executor (own id + secret, paired from the dashboard): exec_hello | exec_sync — every 5 s; Supabase decides,
 //                        the executor (fixed IP) carries out exits. Never opens a position.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -15,6 +16,7 @@ import {
   type GuardDay, guardMessage, guardStep, type Position, PRACTICE_DEFAULTS, practiceAccount, practiceGate, type PracticeRules, practiceTick, type PTrade, UNDERLYINGS,
 } from "../_shared/practice.ts";
 import { sendTelegram } from "../_shared/notify.ts";
+import { dayReport } from "../_shared/report.ts";
 import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -232,7 +234,32 @@ async function journal(force = false) {
     await telegram(reminder);
   }
   await log("info", `journal ${date}: ${pnl >= 0 ? "+" : ""}${pnl}, ${trades.length} trades`, { row, trades: trades.length });
-  return { date, row, trades: trades.length, reminder };
+  let report: string | null = null;
+  try { report = await sendReport(date); } catch (e) { await log("error", `day report failed: ${(e as Error).message}`); }
+  return { date, row, trades: trades.length, reminder, report_sent: Boolean(report) };
+}
+
+/** End-of-day report: 1) real Upstox (journal), 2) paper strategies, 3) Practice Desk. */
+async function sendReport(date: string): Promise<string> {
+  const c = await protectCfg(), m0 = date.slice(0, 7) + "-01";
+  const [{ data: day }, { data: trades }, { data: monthRows }, { data: trToday }] = await Promise.all([
+    db.from("real_days").select("*").eq("date", date).maybeSingle(),
+    db.from("real_trades").select("*").eq("date", date).order("seq"),
+    db.from("real_days").select("date,pnl").gte("date", m0).lte("date", date).order("date"),
+    db.from("signals").select("status,pnl_rs,side,date").eq("date", date),
+  ]);
+  const settings = (await cfg<Record<string, any>>("settings")) ?? {};
+  const paperFrom = [m0, String(settings.paper_start ?? m0)].sort().pop()!;
+  const { data: trMonth } = await db.from("signals").select("status,pnl_rs,side,date").gte("date", paperFrom).lte("date", date);
+  const ms = monthStats(((monthRows ?? []) as { pnl: number }[]).map((r) => Number(r.pnl)));
+  const r = await rules(), prac = await todays(date);
+  const text = dayReport(date,
+    { day: day ? { ...day, alerts: day.alerts ?? [] } as any : null, trades: (trades ?? []) as any,
+      month: { total: ms.mtd, target: c.month_target, floor: monthFloor(ms.peak, c), lock: (await monthLock(date))?.reason ?? null } },
+    { today: (trToday ?? []) as any, month: (trMonth ?? []) as any },
+    { rows: prac as any, balance: practiceAccount(await accountTrades(r), r).balance });
+  await telegram(text);
+  return text;
 }
 
 // --------------------------------------------------------------------------- Level 2: Oracle executor (Upstox)
@@ -349,6 +376,7 @@ Deno.serve(async (req) => {
       if (!ok) throw new HttpError(401, "Bad scheduler secret.");
       if (action === "guard") return json(await guard());
       if (action === "journal") return json(await journal(Boolean(body.force)));
+      if (action === "report") return json({ text: await sendReport(String(body.date ?? ist().date)) });
       throw new HttpError(400, `unknown scheduled action ${action}`);
     }
     if (action === "exec_hello") {
