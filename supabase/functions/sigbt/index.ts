@@ -4,7 +4,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import type { Candle } from "../_shared/candles.ts";
-import { capPerDay, scanSignals, trackIndex } from "../_shared/signals.ts";
+import { capPerDay, morningBias, scanSignals, trackIndex } from "../_shared/signals.ts";
+import { computeLevels } from "../_shared/levels.ts";
 import { candleDate } from "../_shared/time.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -48,12 +49,20 @@ Deno.serve(async (req) => {
     const byDay = new Map<string, Candle[]>();
     for (const c of c1) { const d = candleDate(c.t); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d)!.push(c); }
     const sigs = scanSignals(c1, testDays);
+    // 09:20 morning bias per day (levels from the previous session in the data)
+    const days = [...byDay.keys()].sort(), mb = new Map<string, "UP" | "DOWN" | null>();
+    for (let i = 1; i < days.length; i++) {
+      const prev = byDay.get(days[i - 1])!;
+      const lv = computeLevels({ h: Math.max(...prev.map((x) => x.h)), l: Math.min(...prev.map((x) => x.l)), c: prev[prev.length - 1].c }, 20);
+      mb.set(days[i], morningBias(byDay.get(days[i])!, lv).bias);
+    }
     const sent = new Set(capPerDay(sigs).map((s) => `${s.date}${s.time}${s.setup}${s.dir}`));
     const rows = sigs.map((s) => {
       const r = trackIndex(byDay.get(s.date) ?? [], s);
       return { test: `sig_${s.setup}`, date: s.date, side: s.dir, entry_time: s.time, exit_day: s.date, exit_time: r.exit_time, status: r.status,
         reason: s.kind, entry_value: s.close, exit_value: Math.round((s.close + (s.dir === "LONG" ? 1 : -1) * r.pts) * 100) / 100, pnl_rs: r.pts,
-        extra: { kind: s.kind, level: s.level, level_price: s.level_price, invalid: s.invalid, pts: r.pts, within_cap: sent.has(`${s.date}${s.time}${s.setup}${s.dir}`) } };
+        extra: { kind: s.kind, level: s.level, level_price: s.level_price, invalid: s.invalid, pts: r.pts,
+          morning: mb.get(s.date) == null ? "NONE" : (mb.get(s.date) === "UP") === (s.dir === "LONG") ? "WITH" : "AGAINST", within_cap: sent.has(`${s.date}${s.time}${s.setup}${s.dir}`) } };
     });
     const del = await db.from("option_bt").delete().like("test", "sig_%").gte("date", from).lte("date", to);
     if (del.error) throw new Error(del.error.message);

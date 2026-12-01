@@ -134,6 +134,15 @@ export function scanSignals(c1: Candle[], testDays: Set<string>, extraLevels: (d
   return out;
 }
 
+/** Morning bias as in the 09:20 message: 09:20 price above CPR → UP, below → DOWN; inside CPR or within 20 pts of PDC → null. */
+export function morningBias(c1Day: Candle[], lv: Levels, band = 20): { bias: "UP" | "DOWN" | null; price: number | null } {
+  const k = c1Day.find((x) => candleSlot(x.t) >= "09:20");
+  if (!k) return { bias: null, price: null };
+  const p = k.o;
+  if ((p >= lv.BC && p <= lv.TC) || Math.abs(p - lv.PDC) <= band) return { bias: null, price: p };
+  return { bias: p > lv.TC ? "UP" : "DOWN", price: p };
+}
+
 /** Index outcome on 1-min candles after the signal candle's close: +target before −stop (same minute → stop), else at 15:15. */
 export function trackIndex(c1Day: Candle[], s: Signal): { status: "HIT" | "MISS" | "TIME"; pts: number; exit_time: string } {
   const sg = s.dir === "LONG" ? 1 : -1, tp = s.close + sg * SIG.target, sl = s.close - sg * SIG.stop;

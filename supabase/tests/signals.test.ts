@@ -54,3 +54,10 @@ Deno.test("scan: an ORB breakout with up bias fires once; no signal inside the n
   eq([orb[0].dir, orb[0].kind], ["LONG", "ORB breakout"]);
   ok(sigs.every((s) => s.time >= "09:45" && s.time <= "14:45"));
 });
+
+Deno.test("morning bias at 09:20: above CPR up, below down, inside CPR / near PDC none", async () => {
+  const { morningBias } = await import("../functions/_shared/signals.ts");
+  const lv = computeLevels({ h: 26100, l: 25900, c: 25950 }, 20); // P 25,983, CPR ~25,967–26,000
+  const day = (p: number) => [{ t: "2026-12-02T09:15:00+05:30", o: 1, h: 1, l: 1, c: 1 }, { t: "2026-12-02T09:20:00+05:30", o: p, h: p, l: p, c: p }];
+  eq([morningBias(day(26050), lv).bias, morningBias(day(25900), lv).bias, morningBias(day(25980), lv).bias, morningBias(day(25960), lv).bias], ["UP", "DOWN", null, null]);
+});
