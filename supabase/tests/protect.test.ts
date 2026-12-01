@@ -1,4 +1,4 @@
-import { buildTrades, countTrades, dayCap, floorFor, monthStats, PROTECT_DEFAULTS, type UpDay, upstoxDecide } from "../functions/_shared/protect.ts";
+import { buildTrades, countTrades, dayCap, floorFor, monthFloor, monthStats, PROTECT_DEFAULTS, type UpDay, upstoxDecide } from "../functions/_shared/protect.ts";
 import { eq, ok } from "./helpers.ts";
 
 const day = (): UpDay => ({ date: "2026-12-02", alerts: [], mode: "NORMAL" });
@@ -99,19 +99,19 @@ Deno.test("monthly target: at +₹15,000 no new trades, open trade may finish, l
   eq(s.lockNow, true);
 });
 
-Deno.test("give-back: month best ≥ ₹5,000 and now 30% below it → exit all, lock for the month", () => {
-  const d: UpDay = { ...day(), mtd: 9000, mpeak: 10000 };
-  let s = upstoxDecide(d, [P("1", 65, -1500, -900)]); // month 7,500 > 7,000 → nothing yet (L50 only)
-  eq([d.month_lock ?? null, s.actions], [null, []]);
-  s = upstoxDecide(d, [P("1", 65, -2000 + 1, -999)]); // month 7,001
+Deno.test("monthly floor: starts at a +₹7,000 close; floor = max(₹5,000, 70% of the best close); checked live", () => {
+  eq([monthFloor(6900), monthFloor(7000), monthFloor(8000), monthFloor(11000), monthFloor(14000)], [null, 5000, 5600, 7700, 9800]);
+  const before: UpDay = { ...day(), mtd: 6500, mpeak: 6500 }; // not active yet: a loss day doesn't lock the month
+  upstoxDecide(before, [P("1", 65, -1900, -900)]);
+  eq(before.month_lock ?? null, null);
+  const d: UpDay = { ...day(), mtd: 8000, mpeak: 11000 }; // best close +₹11,000 → floor +₹7,700
+  let s = upstoxDecide(d, [P("1", 65, -250, -250)]); // month 7,750
   eq(d.month_lock ?? null, null);
-  const d2: UpDay = { ...day(), mtd: 7400, mpeak: 10000 };
-  s = upstoxDecide(d2, [P("1", 65, -450, -450)]); // month 6,950 ≤ 7,000
-  eq([d2.month_lock, d2.mode, s.actions, s.alerts.includes("GIVEBACK")], ["GIVEBACK", "FLOOR_EXIT", [{ type: "EXIT_ALL" }], true]);
-  eq(upstoxDecide(d2, [P("1", 0, -460)]).lockNow, true);
-  const small: UpDay = { ...day(), mtd: 2000, mpeak: 4000 }; // month best below ₹5,000 → no give-back lock
-  upstoxDecide(small, [P("1", 65, -900, -900)]);
-  eq(small.month_lock ?? null, null);
+  s = upstoxDecide(d, [P("1", 65, 4000, 900)]); // an intraday spike to +₹12,000 does NOT raise today's floor
+  eq([d.mpeak, d.month_lock ?? null], [11000, null]);
+  s = upstoxDecide(d, [P("1", 65, -300, -300)]); // month 7,700 = floor
+  eq([d.month_lock, d.mode, s.actions, s.alerts.includes("MONTH_FLOOR")], ["MONTH_FLOOR", "FLOOR_EXIT", [{ type: "EXIT_ALL" }], true]);
+  eq(upstoxDecide(d, [P("1", 0, -310)]).lockNow, true);
 });
 
 Deno.test("locked: a position that appears after the lock (Kill Switch switched off by hand) is exited", () => {

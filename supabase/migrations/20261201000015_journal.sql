@@ -25,7 +25,7 @@ create policy "owner reads" on public.real_trades for select to authenticated us
 
 -- Step 1b defaults (owner: "use defaults", 1 Dec 2026)
 update public.app_config set value = value || jsonb_build_object('guard_good_day', 1500, 'guard_good_pct', 0.5, 'guard_cap_min', 500,
-  'guard_month_target', 15000, 'guard_giveback_pct', 0.3, 'guard_giveback_min', 5000), updated_at = now()
+  'guard_capital', 50000, 'guard_mfloor_pct', 0.7), updated_at = now() -- monthly target 30% / floor start 14% / floor min 10% of capital
 where key = 'settings';
 
 -- 15:40 IST (10:10 UTC) on weekdays; the function skips holidays.

@@ -11,25 +11,30 @@
 //  − good-day rule: after a day of ≥ +₹1,500, today's loss cap = min(normal cap, 50% of yesterday's profit), never below ₹500
 //  − monthly target lock: once the month (closed days + today) reaches +₹15,000, no new F&O trades for the rest of the month
 //    (open trades may finish; F&O locks once flat and stays locked until the 1st)
-//  − give-back lock: once the month has been ≥ +₹5,000, falling 30% below its best → exit all + lock for the rest of the month
+//  − monthly profit floor (owner, 1 Dec 2026): once the month's END-OF-DAY total has reached +₹7,000, the month keeps at least
+//    the higher of ₹5,000 (10% of capital) and 70% of its best end-of-day total; it only moves up. Checked live during the day:
+//    month total (closed days + today's live P&L) at/below the floor → exit all + lock for the rest of the month
 //  − while locked, any new F&O position (e.g. after switching the Kill Switch off by hand) is exited at once
 //  Dhan − removed 1 Dec 2026 (owner: Dhan is investing-only, F&O switched off there).
 // Never opens a position. The only orders ever sent are exits of existing positions.
 
 export interface ProtectCfg {
   loss_limit: number; target: number; floor: number; floor_pct: number; trade_stop: number; max_trades: number;
-  good_day: number; good_pct: number; cap_min: number; month_target: number; giveback_pct: number; giveback_min: number;
+  good_day: number; good_pct: number; cap_min: number; month_target: number; mfloor_start: number; mfloor_min: number; mfloor_pct: number;
 }
 export const PROTECT_DEFAULTS: ProtectCfg = { loss_limit: 2000, target: 1500, floor: 1000, floor_pct: 0.7, trade_stop: 1000, max_trades: 3,
-  good_day: 1500, good_pct: 0.5, cap_min: 500, month_target: 15000, giveback_pct: 0.3, giveback_min: 5000 };
-export type MonthLock = "MONTH_TARGET" | "GIVEBACK";
+  good_day: 1500, good_pct: 0.5, cap_min: 500, month_target: 15000, mfloor_start: 7000, mfloor_min: 5000, mfloor_pct: 0.7 };
+export type MonthLock = "MONTH_TARGET" | "MONTH_FLOOR";
+/** Monthly profit floor from the best END-OF-DAY month total (null = not active yet). */
+export const monthFloor = (bestClose: number, cfg: ProtectCfg = PROTECT_DEFAULTS): number | null =>
+  bestClose >= cfg.mfloor_start ? Math.max(cfg.mfloor_min, Math.round(cfg.mfloor_pct * bestClose)) : null;
 
 /** Today's daily loss cap: tighter after a good day (risk at most half of yesterday's profit). */
 export function dayCap(yesterday: number | null | undefined, cfg: ProtectCfg = PROTECT_DEFAULTS): number {
   if (yesterday == null || yesterday < cfg.good_day) return cfg.loss_limit;
   return Math.max(cfg.cap_min, Math.min(cfg.loss_limit, Math.round(cfg.good_pct * yesterday)));
 }
-/** Month so far from closed days (oldest first): total and best running total. */
+/** Month so far from closed days (oldest first): total and best end-of-day running total. */
 export function monthStats(dayPnls: number[]): { mtd: number; peak: number } {
   let mtd = 0, peak = 0;
   for (const p of dayPnls) { mtd += p; peak = Math.max(peak, mtd); }
@@ -82,12 +87,11 @@ export function upstoxDecide(day: UpDay, positions: UpPos[], cfg: ProtectCfg = P
     return { pnl, openFo: open.length, alerts, actions, lockNow: false };
   }
   day.peak = Math.max(day.peak ?? 0, pnl);
-  // month: closed days (day.mtd) + today
+  // month: closed days (day.mtd) + today's live P&L; the floor comes from the best END-OF-DAY total (day.mpeak, fixed for the day)
   if (day.mtd != null && !day.month_lock && (day.mode === "NORMAL" || day.mode === "TARGET_PROTECT")) {
-    const month = day.mtd + pnl;
-    day.mpeak = Math.max(day.mpeak ?? 0, month);
+    const month = day.mtd + pnl, mf = monthFloor(day.mpeak ?? 0, cfg);
     if (month >= cfg.month_target) { day.month_lock = "MONTH_TARGET"; fire("MONTH_TARGET"); }
-    else if (day.mpeak >= cfg.giveback_min && month <= (1 - cfg.giveback_pct) * day.mpeak) { day.month_lock = "GIVEBACK"; day.mode = "FLOOR_EXIT"; fire("GIVEBACK"); }
+    else if (mf != null && month <= mf) { day.month_lock = "MONTH_FLOOR"; day.mode = "FLOOR_EXIT"; fire("MONTH_FLOOR"); }
   }
 
   if (day.mode === "NORMAL" || day.mode === "TARGET_PROTECT") {
@@ -141,7 +145,7 @@ export function protectMessage(broker: "Upstox", kind: string, pnl: number, cfg:
     case "FLOOR": return `🔐 ${broker}: P&L fell to the profit floor (${rs(pnl)}, 70% of today's best +₹${F(peak)}). Exiting all F&O positions and locking.`;
     case "MAX_TRADES": return `🔢 ${broker}: trade ${cfg.max_trades} of ${cfg.max_trades} taken. No new F&O trades today — F&O locks as soon as you are flat.`;
     case "MONTH_TARGET": return `🏆 ${broker}: MONTH TARGET REACHED — the month is now above +₹${F(cfg.month_target)} (today ${rs(pnl)}). No new F&O trades for the rest of the month; F&O locks once you are flat and stays locked until the 1st. Practice Desk stays open.`;
-    case "GIVEBACK": return `📉 ${broker}: the month has given back ${Math.round(cfg.giveback_pct * 100)}% from its best. Exiting all F&O positions and locking F&O for the rest of the month. Practice Desk stays open.`;
+    case "MONTH_FLOOR": return `📉 ${broker}: the month fell to its profit floor (+₹${F(monthFloor(peak, cfg) ?? cfg.mfloor_min)}, from a best of +₹${F(peak)}). Exiting all F&O positions and locking F&O for the rest of the month — the month's profit is kept. Practice Desk stays open.`;
     case "OVERRIDE": return `⛔ ${broker}: F&O is locked, but a new F&O position appeared (was the Kill Switch switched off?). It is being closed.`;
     case "NEW_AFTER_MAX": return `⛔ ${broker}: a new F&O position after the no-new-trades point (${cfg.max_trades}-trade limit or monthly target) — it is being closed. Practise on the Practice Desk instead.`;
     default: return `${broker}: ${kind}`;

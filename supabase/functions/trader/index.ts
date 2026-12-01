@@ -15,7 +15,7 @@ import {
   type GuardDay, guardMessage, guardStep, type Position, PRACTICE_DEFAULTS, practiceAccount, practiceGate, type PracticeRules, practiceTick, type PTrade, UNDERLYINGS,
 } from "../_shared/practice.ts";
 import { sendTelegram } from "../_shared/notify.ts";
-import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
+import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
@@ -149,7 +149,7 @@ async function guard() {
   if (lock && ml) {
     // monthly lock: stays locked until the next month; remind once a day
     if (ml.notified !== date) {
-      await telegram(`🔒 F&O stays locked for the rest of ${new Date(date + "T00:00:00Z").toLocaleString("en-IN", { month: "long" })} (${ml.reason === "MONTH_TARGET" ? "monthly target reached 🏆" : "the month gave back too much from its best"}). Practice Desk is open. It unlocks on the first trading day of next month.`);
+      await telegram(`🔒 F&O stays locked for the rest of ${new Date(date + "T00:00:00Z").toLocaleString("en-IN", { month: "long" })} (${ml.reason === "MONTH_TARGET" ? "monthly target reached 🏆" : "the month fell to its profit floor — profit kept"}). Practice Desk is open. It unlocks on the first trading day of next month.`);
       await setCfg("month_lock", { ...ml, notified: date });
     }
   } else if (lock && ist(new Date(lock.locked_at)).date < date && now.getTime() - Date.parse(lock.locked_at) >= 12 * 3600_000) {
@@ -158,7 +158,7 @@ async function guard() {
       await db.from("app_config").delete().eq("key", "guard_lock");
       const c = await protectCfg(), F = (x: number) => x.toLocaleString("en-IN"), j = await journalContext(date), cap = dayCap(j.yday, c);
       const capTxt = cap < c.loss_limit ? `loss cap −₹${F(cap)} (good-day rule: 50% of yesterday's +₹${F(Math.round(j.yday ?? 0))})` : `loss cap −₹${F(cap)}`;
-      await telegram(`🔓 F&O unlocked for today${k.changed.length ? ` (${k.changed.join(", ")})` : ""}. Today's rules: ${capTxt} · per-trade stop −₹${F(c.trade_stop)} · max ${c.max_trades} trades · from +₹${F(c.target)} profit is protected at ${Math.round(c.floor_pct * 100)}% of the day's best. Month so far ${j.mtd >= 0 ? "+" : "−"}₹${F(Math.abs(Math.round(j.mtd)))} of +₹${F(c.month_target)}.`);
+      await telegram(`🔓 F&O unlocked for today${k.changed.length ? ` (${k.changed.join(", ")})` : ""}. Today's rules: ${capTxt} · per-trade stop −₹${F(c.trade_stop)} · max ${c.max_trades} trades · from +₹${F(c.target)} profit is protected at ${Math.round(c.floor_pct * 100)}% of the day's best. Month so far ${j.mtd >= 0 ? "+" : "−"}₹${F(Math.abs(Math.round(j.mtd)))} of +₹${F(c.month_target)}${monthFloor(j.mpeak, c) != null ? ` · month floor +₹${F(monthFloor(j.mpeak, c)!)}` : ""}.`);
       await log("info", "Kill switch: morning unlock", { changed: k.changed });
       out.unlocked = k.changed;
     } catch (e) { await log("warn", `Morning unlock failed: ${(e as Error).message}`); out.unlock_error = (e as Error).message; }
@@ -241,12 +241,13 @@ async function activeExecutor(): Promise<{ id: string; last_seen: string | null 
   return ((data ?? []) as any[]).find((x) => x.paired) ?? null;
 }
 async function protectCfg(): Promise<ProtectCfg> {
-  const s = (await cfg<Record<string, any>>("settings")) ?? {}, d = PROTECT_DEFAULTS;
+  const s = (await cfg<Record<string, any>>("settings")) ?? {}, d = PROTECT_DEFAULTS, capital = Number(s.guard_capital ?? 50000);
   return { loss_limit: Number(s.guard_loss ?? d.loss_limit), target: Number(s.guard_target ?? d.target), floor: Number(s.protect_floor ?? d.floor),
     floor_pct: Number(s.guard_floor_pct ?? d.floor_pct), trade_stop: Number(s.guard_trade_stop ?? d.trade_stop), max_trades: Number(s.guard_max_trades ?? d.max_trades),
     good_day: Number(s.guard_good_day ?? d.good_day), good_pct: Number(s.guard_good_pct ?? d.good_pct), cap_min: Number(s.guard_cap_min ?? d.cap_min),
-    month_target: Number(s.guard_month_target ?? d.month_target), giveback_pct: Number(s.guard_giveback_pct ?? d.giveback_pct),
-    giveback_min: Number(s.guard_giveback_min ?? d.giveback_min) };
+    // monthly numbers follow trading capital (owner: "sticking to 10%"): target 30%, floor starts at 14%, minimum kept 10%
+    month_target: Number(s.guard_month_target ?? Math.round(0.30 * capital)), mfloor_start: Number(s.guard_mfloor_start ?? Math.round(0.14 * capital)),
+    mfloor_min: Number(s.guard_mfloor_min ?? Math.round(0.10 * capital)), mfloor_pct: Number(s.guard_mfloor_pct ?? d.mfloor_pct) };
 }
 /** Journal facts before `date`: yesterday's P&L (last journal day) and this month's closed days. */
 async function journalContext(date: string) {
@@ -305,7 +306,7 @@ async function execSync(body: Record<string, any>) {
     if (fills && fills.length !== (day.nfills ?? 0)) { await setCfg("up_fills", { date, fills }); day.nfills = fills.length; } // for the journal
     const hadMonthLock = day.month_lock;
     const s = upstoxDecide(day, positions, cfgDay, fills ? countTrades(fills) : undefined);
-    for (const a of s.alerts) await telegram(protectMessage("Upstox", a, s.pnl, cfgDay, day.peak ?? 0));
+    for (const a of s.alerts) await telegram(protectMessage("Upstox", a, s.pnl, cfgDay, a === "MONTH_FLOOR" ? day.mpeak ?? 0 : day.peak ?? 0));
     if (day.month_lock && !hadMonthLock) await setCfg("month_lock", { month: date.slice(0, 7), reason: day.month_lock, at: now.toISOString() });
     out.actions.upstox = s.actions;
     if (s.lockNow) {
@@ -323,7 +324,8 @@ async function execSync(body: Record<string, any>) {
     await setCfg("protect_up", day);
     await setCfg("guard_day", { date, alerts: day.alerts, pnl: s.pnl, at: hhmm, locked_by_app: day.mode === "LOCKED", open_fo: s.openFo, mode: day.mode,
       peak: day.peak ?? 0, floor: day.mode === "TARGET_PROTECT" ? floorFor(day.peak ?? 0, cfgP) : null, trades: day.trades ?? 0,
-      cap: cfgDay.loss_limit, yday: day.yday ?? null, mtd: day.mtd ?? null, month_lock: day.month_lock ?? null });
+      cap: cfgDay.loss_limit, yday: day.yday ?? null, mtd: day.mtd ?? null, month_lock: day.month_lock ?? null,
+      mbest: day.mpeak ?? 0, mfloor: monthFloor(day.mpeak ?? 0, cfgP) });
   } else if (body.upstox_error) await logThrottled("warn", `executor upstox: ${String(body.upstox_error).slice(0, 200)}`);
   return out;
 }

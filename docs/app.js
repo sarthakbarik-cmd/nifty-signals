@@ -838,6 +838,7 @@ function renderPracticeState(st) {
     kpi("Profit floor", day?.floor != null ? `+₹${num(day.floor, 0)}` : `from +₹${num(lim.target, 0)}`),
     kpi("Month so far", day?.mtd != null ? `${rs(Math.round(day.mtd + (day.pnl ?? 0)))} / +₹${num(lim.month_target ?? 15000, 0)}` : "–",
       day?.mtd != null && day.mtd + (day.pnl ?? 0) < 0 ? "down" : "up"),
+    kpi("Month floor", day?.mfloor != null ? `+₹${num(day.mfloor, 0)} (best close +₹${num(day.mbest, 0)})` : `starts at +₹${num(lim.mfloor_start ?? 7000, 0)}`),
     kpi("Last check", day?.at ?? "–"),
     kpi("Lock", g.lock ? `since ${fmtTime(g.lock.locked_at)} · unlocks next trading morning` : "none"),
   ].join("");
@@ -910,7 +911,7 @@ async function loadOverview() {
     $("ov-guard").innerHTML = [
       ["Upstox", mode],
       ["Today's rules", `cap −₹${num(day?.cap ?? lim.loss_limit, 0)} · −₹${num(lim.trade_stop, 0)}/trade · max ${lim.max_trades} trades`],
-      ["Month so far", day?.month_lock ? `<span class="down">🔒 locked for the month</span>` : day?.mtd != null ? `${rs(Math.round(day.mtd + (day.pnl ?? 0)))} of +₹${num(lim.month_target ?? 15000, 0)}` : "–"],
+      ["Month so far", day?.month_lock ? `<span class="down">🔒 locked for the month</span>` : day?.mtd != null ? `${rs(Math.round(day.mtd + (day.pnl ?? 0)))} of +₹${num(lim.month_target ?? 15000, 0)}${day.mfloor != null ? ` · floor +₹${num(day.mfloor, 0)}` : ""}` : "–"],
       ["Profit floor", day?.floor != null ? `<span class="up">+₹${num(day.floor, 0)}</span> (best +₹${num(day.peak ?? 0, 0)})` : `starts at +₹${num(lim.target, 0)}`],
       ["Guard server", !ex ? `<span class="warn">not paired</span>` : ago == null ? "paired" : ago < 120 ? `checked ${ago}s ago` : ago < 5400 ? `checked ${Math.round(ago / 60)} min ago` : `last seen ${esc(fmtTime(ex.last_seen))}`],
     ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
