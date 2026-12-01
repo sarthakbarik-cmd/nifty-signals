@@ -8,6 +8,7 @@
 //                        practice backup tick, and the 1-minute Upstox watcher ONLY while the Oracle server is offline.
 //                        journal — 15:40 IST: today's real Upstox result + round-trip trades → real_days / real_trades,
 //                        then the end-of-day Telegram report (real · paper · Practice Desk). report {date?} re-sends it.
+//                        On the month's last trading day also the monthly report (month_report {month?} re-sends it).
 // Oracle executor (own id + secret, paired from the dashboard): exec_hello | exec_sync — every 5 s; Supabase decides,
 //                        the executor (fixed IP) carries out exits. Never opens a position.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -16,7 +17,7 @@ import {
   type GuardDay, guardMessage, guardStep, type Position, PRACTICE_DEFAULTS, practiceAccount, practiceGate, type PracticeRules, practiceTick, type PTrade, UNDERLYINGS,
 } from "../_shared/practice.ts";
 import { sendTelegram } from "../_shared/notify.ts";
-import { dayReport } from "../_shared/report.ts";
+import { dayReport, monthReport } from "../_shared/report.ts";
 import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -223,20 +224,15 @@ async function journal(force = false) {
     const ins = await db.from("real_trades").insert(trades.map((t) => ({ date, ...t })));
     if (ins.error) throw new Error(ins.error.message);
   }
-  // month end: 50% of a positive month to invest (reminder only)
-  let reminder = null;
-  if (await isLastTradingDayOfMonth(date)) {
-    const { data } = await db.from("real_days").select("pnl").gte("date", date.slice(0, 7) + "-01").lte("date", date);
-    const month = Math.round(((data ?? []) as { pnl: number }[]).reduce((a, r) => a + Number(r.pnl), 0));
-    const F = (x: number) => x.toLocaleString("en-IN");
-    reminder = month > 0 ? `💰 ${new Date(date + "T00:00:00Z").toLocaleString("en-IN", { month: "long" })} closed at +₹${F(month)} (before charges). Plan: invest 50% ≈ ₹${F(Math.round(month / 2 / 100) * 100)} in your Dhan mutual fund — withdraw from Upstox to your bank, then buy from Dhan.`
-      : `📒 ${new Date(date + "T00:00:00Z").toLocaleString("en-IN", { month: "long" })} closed at −₹${F(-month)} (before charges) — nothing to invest this month.`;
-    await telegram(reminder);
-  }
   await log("info", `journal ${date}: ${pnl >= 0 ? "+" : ""}${pnl}, ${trades.length} trades`, { row, trades: trades.length });
   let report: string | null = null;
   try { report = await sendReport(date); } catch (e) { await log("error", `day report failed: ${(e as Error).message}`); }
-  return { date, row, trades: trades.length, reminder, report_sent: Boolean(report) };
+  // last trading day of the month: the monthly report (with the 50% invest reminder)
+  let month: string | null = null;
+  if (await isLastTradingDayOfMonth(date)) {
+    try { month = await sendMonthReport(date.slice(0, 7)); } catch (e) { await log("error", `month report failed: ${(e as Error).message}`); }
+  }
+  return { date, row, trades: trades.length, report_sent: Boolean(report), month_report_sent: Boolean(month) };
 }
 
 /** End-of-day report: 1) real Upstox (journal), 2) paper strategies, 3) Practice Desk. */
@@ -259,6 +255,26 @@ async function sendReport(date: string): Promise<string> {
     { today: (trToday ?? []) as any, month: (trMonth ?? []) as any },
     { rows: prac as any, balance: practiceAccount(await accountTrades(r), r).balance });
   await telegram(text);
+  return text;
+}
+
+/** Monthly report for "YYYY-MM": real (journal), Trend Rider paper, Practice Desk, and the 50% to invest. */
+async function sendMonthReport(month: string): Promise<string> {
+  const c = await protectCfg(), from = month + "-01";
+  const next = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 1)).toISOString().slice(0, 10); // 1st of next month
+  const settings = (await cfg<Record<string, any>>("settings")) ?? {};
+  const paperFrom = [from, String(settings.paper_start ?? from)].sort().pop()!;
+  const [{ data: days }, { data: trades }, { data: prac }, { data: paper }] = await Promise.all([
+    db.from("real_days").select("date,pnl,peak,trades,lock_reason,alerts").gte("date", from).lt("date", next).order("date"),
+    db.from("real_trades").select("date,seq,entry_at,pnl,status").gte("date", from).lt("date", next),
+    db.from("practice_trades").select("status,pnl_rs,entry_at,exit_at").gte("date", from).lt("date", next),
+    db.from("signals").select("status,pnl_rs").gte("date", paperFrom).lt("date", next),
+  ]);
+  const ms = monthStats(((days ?? []) as { pnl: number }[]).map((r) => Number(r.pnl)));
+  const text = monthReport(month, (days ?? []) as any, (trades ?? []) as any, (prac ?? []) as any, (paper ?? []) as any,
+    { target: c.month_target, floor: monthFloor(ms.peak, c), lock: (await monthLock(month + "-01"))?.reason ?? null, capital: Number(settings.guard_capital ?? 50000) });
+  await telegram(text);
+  await log("info", `month report ${month}`, { total: ms.mtd });
   return text;
 }
 
@@ -377,6 +393,7 @@ Deno.serve(async (req) => {
       if (action === "guard") return json(await guard());
       if (action === "journal") return json(await journal(Boolean(body.force)));
       if (action === "report") return json({ text: await sendReport(String(body.date ?? ist().date)) });
+      if (action === "month_report") return json({ text: await sendMonthReport(String(body.month ?? ist().date.slice(0, 7))) });
       throw new HttpError(400, `unknown scheduled action ${action}`);
     }
     if (action === "exec_hello") {

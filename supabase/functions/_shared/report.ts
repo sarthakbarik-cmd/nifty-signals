@@ -89,3 +89,63 @@ export function dayReport(date: string, real: { day: RealDay | null; trades: Rea
   return [`📊 DAY REPORT · ${d}`, r.text, paperSection(paper.today, paper.month), p.text,
     insights.length ? `💡 ${insights.join("\n💡 ")}` : "✅ No warning signs today.", "(P&L before charges)"].join("\n\n");
 }
+
+// --------------------------------------------------------------------------- monthly report (step 2c)
+export interface MonthDay { date: string; pnl: number; peak: number | null; trades: number | null; lock_reason: string | null; alerts: string[] | null }
+export interface MonthTrade { date: string; seq: number; entry_at: string; pnl: number | null; status: string }
+
+/** Hour bucket "09", "10", … of a trade's entry (Upstox exchange time is IST text; practice times are ISO). */
+const hourOf = (s: string) => hm(s).slice(0, 2);
+
+export function monthReport(month: string, days: MonthDay[], trades: MonthTrade[], practice: PracticeRow[], paper: PaperSignal[],
+  cfg: { target: number; floor: number | null; lock: string | null; capital: number }): string {
+  const name = new Date(month + "-01T00:00:00Z").toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  const lines = [`🗓️ MONTH REPORT · ${name}`];
+  const total = days.reduce((a, d) => a + d.pnl, 0), traded = days.filter((d) => (d.trades ?? 1) > 0 || d.pnl !== 0);
+  const green = traded.filter((d) => d.pnl > 0).length;
+  const best = [...traded].sort((a, b) => b.pnl - a.pnl)[0], worst = [...traded].sort((a, b) => a.pnl - b.pnl)[0];
+  const dm = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" });
+  // month equity: best end-of-day total vs where it ended
+  let run = 0, peakRun = 0; for (const d of [...days].sort((a, b) => a.date.localeCompare(b.date))) { run += d.pnl; peakRun = Math.max(peakRun, run); }
+  const gaveBackDays = traded.reduce((a, d) => a + Math.max(0, (d.peak ?? d.pnl) - d.pnl), 0);
+  lines.push("", "1️⃣ REAL · Upstox",
+    `Month ${rs(total)} (${Math.round((total / cfg.capital) * 100)}% of ₹${F(cfg.capital)}) · target +₹${F(cfg.target)}${cfg.lock ? ` · 🔒 ${cfg.lock === "MONTH_TARGET" ? "target reached" : "month floor"}` : ""}`,
+    `Days traded ${traded.length} · ${green} green / ${traded.length - green} red${traded.length ? ` (${Math.round((green / traded.length) * 100)}%)` : ""}`);
+  if (best) lines.push(`Best day ${dm(best.date)} ${rs(best.pnl)} · worst ${dm(worst.date)} ${rs(worst.pnl)}`);
+  if (peakRun > 0) lines.push(`Month's best close ${rs(peakRun)} · ended ${rs(total)}${peakRun > total ? ` (gave back ₹${F(peakRun - total)})` : ""}`);
+  if (gaveBackDays > 0) lines.push(`Given back inside days (best of day → close): ₹${F(gaveBackDays)}`);
+  // trade number analysis
+  const closed = trades.filter((t) => t.status === "CLOSED" && t.pnl != null);
+  if (closed.length) {
+    const by = (f: (t: MonthTrade) => boolean) => { const r = closed.filter(f); return { n: r.length, p: r.reduce((a, t) => a + (t.pnl ?? 0), 0), w: r.filter((t) => (t.pnl ?? 0) > 0).length }; };
+    const t1 = by((t) => t.seq === 1), t2 = by((t) => t.seq === 2), t3 = by((t) => t.seq >= 3);
+    const fmt = (l: string, x: { n: number; p: number; w: number }) => x.n ? `${l} ${rs(x.p)} (${x.w}/${x.n} won)` : `${l} –`;
+    lines.push(`By trade number: ${fmt("#1", t1)} · ${fmt("#2", t2)} · ${fmt("#3+", t3)}`);
+    const hours = new Map<string, number>();
+    for (const t of closed) hours.set(hourOf(t.entry_at), (hours.get(hourOf(t.entry_at)) ?? 0) + (t.pnl ?? 0));
+    const hs = [...hours.entries()].sort((a, b) => b[1] - a[1]);
+    if (hs.length > 1) lines.push(`Best hour ${hs[0][0]}:00 ${rs(hs[0][1])} · weakest ${hs[hs.length - 1][0]}:00 ${rs(hs[hs.length - 1][1])}`);
+  }
+  // rules
+  const count = (pred: (d: MonthDay) => boolean) => traded.filter(pred).length;
+  const stops = traded.reduce((a, d) => a + (d.alerts ?? []).filter((x) => x.startsWith("STOP:")).length, 0);
+  const ruleBits = [
+    count((d) => d.lock_reason === "LOSS") ? `loss cap ${count((d) => d.lock_reason === "LOSS")} day(s)` : "",
+    count((d) => d.lock_reason === "FLOOR") ? `profit floor ${count((d) => d.lock_reason === "FLOOR")} day(s)` : "",
+    count((d) => d.lock_reason === "MAX_TRADES") ? `3-trade limit ${count((d) => d.lock_reason === "MAX_TRADES")} day(s)` : "",
+    stops ? `per-trade stop ×${stops}` : "",
+  ].filter(Boolean);
+  if (ruleBits.length) lines.push(`Rules that stepped in: ${ruleBits.join(" · ")}`);
+  // paper + practice
+  const pc = paper.filter((s) => ["TARGET", "SL", "TIME_EXIT"].includes(s.status) && s.pnl_rs != null);
+  const pSum = pc.reduce((a, s) => a + (s.pnl_rs ?? 0), 0);
+  lines.push("", "2️⃣ PAPER", `Trend Rider ${rs(pSum)} · ${pc.length} trades${pc.length ? ` · ${Math.round((pc.filter((s) => (s.pnl_rs ?? 0) > 0).length / pc.length) * 100)}% won` : ""}`);
+  const pr = practice.filter((r) => r.status !== "OPEN" && r.pnl_rs != null);
+  const prSum = pr.reduce((a, r) => a + (r.pnl_rs ?? 0), 0), prDays = new Set(pr.map((r) => r.entry_at.slice(0, 10))).size;
+  lines.push("", "3️⃣ PRACTICE DESK", pr.length ? `${rs(prSum)} · ${pr.length} trades on ${prDays} day(s) · ${Math.round((pr.filter((r) => (r.pnl_rs ?? 0) > 0).length / pr.length) * 100)}% won · avg ${(pr.length / Math.max(1, prDays)).toFixed(1)} trades/day`
+    : "No practice trades this month.");
+  // invest
+  lines.push("", total > 0 ? `💰 Invest 50% ≈ ₹${F(Math.round(total / 2 / 100) * 100)} in your Dhan mutual fund (withdraw from Upstox to bank → buy on Dhan).`
+    : "📒 No profit this month — nothing to invest.", "Review the rules together this weekend: what to keep, what to change.", "(P&L before charges)");
+  return lines.join("\n");
+}

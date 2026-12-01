@@ -1,4 +1,4 @@
-import { dayReport, firstVsRest, paperSection, practiceSection, realSection } from "../functions/_shared/report.ts";
+import { dayReport, firstVsRest, monthReport, paperSection, practiceSection, realSection } from "../functions/_shared/report.ts";
 import { eq, ok } from "./helpers.ts";
 
 const T = (seq: number, pnl: number | null, at = "2026-12-02 09:30:00") => ({ seq, symbol: "NIFTY 26000 CE", side: "LONG", qty: 130, entry_at: at,
@@ -44,4 +44,27 @@ Deno.test("full report stitches the three parts", () => {
     { today: [], month: [] }, { rows: [], balance: 50000 });
   ok(txt.startsWith("📊 DAY REPORT · Wed, 02 Dec"));
   ok(txt.includes("1️⃣ REAL") && txt.includes("2️⃣ PAPER") && txt.includes("3️⃣ PRACTICE DESK") && txt.includes("Real: no trades today."));
+});
+
+Deno.test("monthly report: totals, best/worst, give-back, trade number, hours, rules, invest", () => {
+  const days = [
+    { date: "2026-12-01", pnl: 5350, peak: 5350, trades: 2, lock_reason: "TARGET", alerts: ["TARGET"] },
+    { date: "2026-12-02", pnl: -2000, peak: 400, trades: 3, lock_reason: "LOSS", alerts: ["STOP:NSE_FO|1", "LOSS"] },
+    { date: "2026-12-03", pnl: 3100, peak: 4400, trades: 3, lock_reason: "FLOOR", alerts: ["TARGET", "FLOOR"] },
+  ];
+  const t = (date: string, seq: number, h: string, pnl: number) => ({ date, seq, entry_at: `${date} ${h}:10:00`, pnl, status: "CLOSED" });
+  const trades = [t("2026-12-01", 1, "09", 3000), t("2026-12-01", 2, "10", 2350), t("2026-12-02", 1, "09", 400), t("2026-12-02", 2, "11", -1000),
+    t("2026-12-02", 3, "13", -1400), t("2026-12-03", 1, "09", 2500), t("2026-12-03", 2, "10", 1900), t("2026-12-03", 3, "14", -1300)];
+  const txt = monthReport("2026-12", days, trades, [], [{ status: "TARGET", pnl_rs: 640 }], { target: 15000, floor: 5000, lock: null, capital: 50000 });
+  ok(txt.startsWith("🗓️ MONTH REPORT · December 2026"));
+  ok(txt.includes("Month +₹6,450 (13% of ₹50,000) · target +₹15,000"));
+  ok(txt.includes("Days traded 3 · 2 green / 1 red (67%)"));
+  ok(txt.includes("Best day 01 Dec +₹5,350 · worst 02 Dec −₹2,000"));
+  ok(txt.includes("Month's best close +₹6,450 · ended +₹6,450"));
+  ok(txt.includes("Given back inside days (best of day → close): ₹3,700"));
+  ok(txt.includes("By trade number: #1 +₹5,900 (3/3 won) · #2 +₹3,250 (2/3 won) · #3+ −₹2,700 (0/2 won)"));
+  ok(txt.includes("Best hour 09:00 +₹5,900 · weakest 13:00 −₹1,400"));
+  ok(txt.includes("Rules that stepped in: loss cap 1 day(s) · profit floor 1 day(s) · per-trade stop ×1"));
+  ok(txt.includes("Trend Rider +₹640 · 1 trades · 100% won"));
+  ok(txt.includes("Invest 50% ≈ ₹3,200"));
 });
