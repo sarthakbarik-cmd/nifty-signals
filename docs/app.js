@@ -833,7 +833,7 @@ function renderPracticeState(st) {
   if (st.protect) renderProtect(st);
 }
 
-// ---------- Level 2 auto-protect (Oracle executor pairing + Dhan token)
+// ---------- Level 2 auto-protect (Oracle executor pairing; Upstox only)
 function renderProtect(st) {
   const kpi = (l, v, c = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b></div>`;
   const pr = st.protect ?? {}, ex = pr.executors ?? [];
@@ -851,13 +851,7 @@ function renderProtect(st) {
     if (!confirm("Remove this server? It will stop protecting your accounts until paired again.")) return;
     try { renderProtect(await trader("exec_revoke", { id: b.dataset.id })); } catch (e) { $("x-msg").textContent = e.message; }
   }));
-  const today = st.date, dt = pr.dhan_token, dd = pr.dhan && pr.dhan.date === today ? pr.dhan : null;
-  const tokToday = dt && new Date(dt.saved_at).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) === today;
-  $("x-dhan").innerHTML = [
-    kpi("Token", dd?.token_bad ? "❌ rejected by Dhan — paste a new one" : dt ? `${tokToday ? "✅ today" : "⚠️ old"} · ${esc(dt.client_id)}` : "❌ not saved", dt && tokToday && !dd?.token_bad ? "up" : "down"),
-    kpi("P&L Exit", dd?.pnl_exit_set ? "✅ set (−₹3,000 / +₹1,500)" : "not set yet"),
-    kpi("Dhan P&L", dd ? rs(dd.pnl ?? 0) : "–", (dd?.pnl ?? 0) >= 0 ? "up" : "down"), kpi("Last check", dd?.at ?? "–"),
-  ].join("");
+  const today = st.date;
   const u = pr.up && pr.up.date === today ? pr.up : null;
   const modeTxt = { NORMAL: "🟢 normal", TARGET_PROTECT: "🎯 target hit · protecting +₹1,000", LOSS_EXIT: "🛑 loss limit · exiting", FLOOR_EXIT: "🔐 floor · exiting", LOCKED: "🔒 locked" };
   $("x-up").innerHTML = [
@@ -867,14 +861,6 @@ function renderProtect(st) {
 }
 async function protectRefresh() { try { renderProtect(await trader("state")); } catch (e) { $("x-msg").textContent = e.message; } }
 $("x-refresh").onclick = protectRefresh;
-$("x-dsave").onclick = async () => {
-  const client_id = $("x-dclient").value.trim(), token = $("x-dtoken").value.trim();
-  if (!client_id || !token) { $("x-msg").textContent = "Enter both the client ID and the token."; return; }
-  $("x-dsave").disabled = true;
-  try { renderProtect(await trader("dhan_token", { client_id, token })); $("x-dtoken").value = ""; $("x-msg").textContent = "✅ Dhan token saved. The server will set your P&L Exit within a few seconds (market days 09:00–15:30)."; }
-  catch (e) { $("x-msg").textContent = `⛔ ${e.message}`; }
-  finally { $("x-dsave").disabled = false; }
-};
 
 // ---------- Overview: summary tiles, guard summary, today's setups (display only)
 async function guardOpen() {
@@ -901,7 +887,7 @@ async function loadOverview() {
     tiles[2] = tile("Today · real account", day ? rupee(pnl) : "₹0",
       `Limit −₹${num(lim.loss_limit, 0)} · ${pnl < 0 ? Math.min(100, Math.round((-pnl / lim.loss_limit) * 100)) : 0}% used`, pnl >= 0 ? "up" : "down");
     tiles[3] = tile("Practice desk", rupee(gs.realised ?? 0), `${gs.trades.length} trade${gs.trades.length === 1 ? "" : "s"} today · balance ₹${num(gs.account?.balance ?? 0, 0)}`, (gs.realised ?? 0) >= 0 ? "up" : "down");
-    const pr = gs.protect ?? {}, up = pr.up && pr.up.date === gs.date ? pr.up : null, dd = pr.dhan && pr.dhan.date === gs.date ? pr.dhan : null;
+    const pr = gs.protect ?? {}, up = pr.up && pr.up.date === gs.date ? pr.up : null;
     const ex = (pr.executors ?? []).find((e) => e.paired);
     const locked = Boolean(g.lock) || up?.mode === "LOCKED";
     const mode = locked ? `<span class="down">● Locked</span>` : { TARGET_PROTECT: `<span class="up">● Target hit · protecting</span>`,
@@ -909,7 +895,6 @@ async function loadOverview() {
     const ago = ex?.last_seen ? Math.round((Date.now() - Date.parse(ex.last_seen)) / 1000) : null;
     $("ov-guard").innerHTML = [
       ["Upstox", mode],
-      ["Dhan P&amp;L Exit", dd?.pnl_exit_set ? `<span class="up">● Set</span>` : dd?.token_bad ? `<span class="down">● Token rejected</span>` : pr.dhan_token ? "waiting for market" : `<span class="warn">● Token needed</span>`],
       ["Daily limits", `−₹${num(lim.loss_limit, 0)} / +₹${num(lim.target, 0)}`],
       ["Guard server", !ex ? `<span class="warn">not paired</span>` : ago == null ? "paired" : ago < 120 ? `checked ${ago}s ago` : ago < 5400 ? `checked ${Math.round(ago / 60)} min ago` : `last seen ${esc(fmtTime(ex.last_seen))}`],
     ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");

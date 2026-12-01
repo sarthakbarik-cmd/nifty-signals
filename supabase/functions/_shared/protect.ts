@@ -4,8 +4,7 @@
 //          − at −₹3,000: cancel pending F&O orders + exit all F&O positions, then Kill Switch (NSE_FO, BSE_FO)
 //          − at +₹1,500: protect a +₹1,000 floor; open trades may run; any NEW F&O position is exited at once;
 //            P&L back at the floor → exit all; once flat → Kill Switch
-//  Dhan    − Dhan's own P&L Exit (loss 3,000 / profit 1,500, kill switch ON) is set every morning once the token is pasted;
-//            Dhan itself exits and locks. We only send the 50% / 80% nudges.
+//  Dhan    − removed 1 Dec 2026 (owner: Dhan is investing-only, F&O switched off there).
 // Never opens a position. The only orders ever sent are exits of existing positions.
 
 export interface ProtectCfg { loss_limit: number; target: number; floor: number }
@@ -56,36 +55,8 @@ export function upstoxDecide(day: UpDay, positions: UpPos[], cfg: ProtectCfg = P
   return { pnl, openFo: open.length, alerts, actions, lockNow };
 }
 
-export interface DhanDay {
-  date: string; alerts: string[]; pnl_exit_set?: boolean; token_bad?: boolean; fail_at?: number; pnl?: number; at?: string;
-  mode?: "NORMAL" | "LOSS_EXIT" | "LOCKED"; ks_fail_at?: number;
-}
-export interface DhanPos { realizedProfit?: number; unrealizedProfit?: number; netQty?: number; exchangeSegment?: string; securityId?: string }
-export type DhanAction = { type: "EXIT_ALL" } | { type: "KILL_SWITCH" };
-export const isDhanFo = (p: DhanPos) => p.exchangeSegment === "NSE_FNO" || p.exchangeSegment === "BSE_FNO";
-
-/**
- * Dhan: −50 % / −80 % nudges; P&L Exit is set once a day (Dhan's own exit);
- * backup (when `autoExit`): at the loss limit → exit every open F&O position (after cancelling pending F&O orders),
- * then switch on Dhan's Kill Switch once flat. Never opens a position.
- */
-export function dhanDecide(day: DhanDay, positions: DhanPos[], cfg: ProtectCfg = PROTECT_DEFAULTS, autoExit = false) {
-  const pnl = Math.round(positions.reduce((a, p) => a + (Number(p.realizedProfit) || 0) + (Number(p.unrealizedProfit) || 0), 0));
-  const open = positions.filter((p) => isDhanFo(p) && Number(p.netQty) !== 0);
-  const alerts: string[] = [];
-  const actions: DhanAction[] = [];
-  const fire = (k: string) => { if (!day.alerts.includes(k)) { day.alerts.push(k); alerts.push(k); } };
-  day.pnl = pnl;
-  day.mode ??= "NORMAL";
-  if (pnl <= -0.5 * cfg.loss_limit) fire("L50");
-  if (pnl <= -0.8 * cfg.loss_limit) fire("L80");
-  if (autoExit && day.mode === "NORMAL" && pnl <= -cfg.loss_limit) { day.mode = "LOSS_EXIT"; fire("LOSS"); }
-  if (day.mode === "LOSS_EXIT") actions.push(open.length ? { type: "EXIT_ALL" } : { type: "KILL_SWITCH" });
-  return { pnl, openFo: open.length, alerts, actions, setPnlExit: !day.pnl_exit_set };
-}
-
 const rs = (x: number) => `${x < 0 ? "−" : "+"}₹${Math.abs(x).toLocaleString("en-IN")}`;
-export function protectMessage(broker: "Upstox" | "Dhan", kind: string, pnl: number, cfg: ProtectCfg = PROTECT_DEFAULTS): string {
+export function protectMessage(broker: "Upstox", kind: string, pnl: number, cfg: ProtectCfg = PROTECT_DEFAULTS): string {
   const L = cfg.loss_limit.toLocaleString("en-IN");
   switch (kind) {
     case "L50": return `⚠️ ${broker}: today ${rs(pnl)} — half of your ₹${L} daily limit used. Slow down.`;

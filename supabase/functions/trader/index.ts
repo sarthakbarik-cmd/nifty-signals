@@ -1,20 +1,20 @@
 // Edge Function `trader` — Practice (paper) trading + the real-account discipline watcher (Level-2 auto-protect brain).
 // This function itself never sends an order. It reads positions, switches Upstox's Kill Switch for NSE_FO/BSE_FO,
-// and tells the paired Oracle executor (fixed IP) when to EXIT existing F&O positions or set Dhan's P&L Exit.
+// and tells the paired Oracle executor (fixed IP) when to EXIT existing Upstox F&O positions. (Dhan removed 1 Dec 2026.)
 //
 // Owner (dashboard JWT): underlyings | expiries {u} | chain {u, expiry} | state | place | close {id} | tick
-//                        exec_approve {id} | exec_revoke {id} | dhan_token {client_id, token} | feed_url | chart {key, days}
-// Scheduler (x-cron-secret): guard — every minute 08:45–15:30 IST: morning unlock, Dhan reminders, server heartbeat check,
+//                        exec_approve {id} | exec_revoke {id} | feed_url | chart {key, days}
+// Scheduler (x-cron-secret): guard — every minute 08:45–15:30 IST: morning unlock, server heartbeat check,
 //                        practice backup tick, and the 1-minute Upstox watcher ONLY while the Oracle server is offline.
 // Oracle executor (own id + secret, paired from the dashboard): exec_hello | exec_sync — every 5 s; Supabase decides,
-//                        the executor (fixed IP) carries out exits / Dhan P&L-exit setup. Never opens a position.
+//                        the executor (fixed IP) carries out exits. Never opens a position.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
 import {
   type GuardDay, guardMessage, guardStep, type Position, PRACTICE_DEFAULTS, practiceAccount, practiceGate, type PracticeRules, practiceTick, type PTrade, UNDERLYINGS,
 } from "../_shared/practice.ts";
 import { sendTelegram } from "../_shared/notify.ts";
-import { dhanDecide, type DhanDay, type DhanPos, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
+import { type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
@@ -130,7 +130,6 @@ async function guard() {
   const now = new Date(), { date, hhmm, trading } = await tradingNow(now);
   if (!trading || hhmm < "08:45" || hhmm > "15:30") return { skipped: "outside market hours" };
   const out: Record<string, unknown> = {};
-  out.dhan = await dhanReminder(date, hhmm);
   const ex = await activeExecutor();
   const online = ex?.last_seen && now.getTime() - Date.parse(ex.last_seen) < 90_000;
   out.executor = ex ? (online ? "online" : "offline") : "not paired";
@@ -184,7 +183,7 @@ async function guard() {
   return out;
 }
 
-// --------------------------------------------------------------------------- Level 2: Oracle executor + Dhan
+// --------------------------------------------------------------------------- Level 2: Oracle executor (Upstox)
 async function activeExecutor(): Promise<{ id: string; last_seen: string | null } | null> {
   const { data } = await db.rpc("srv_exec_list");
   return ((data ?? []) as any[]).find((x) => x.paired) ?? null;
@@ -193,29 +192,9 @@ async function protectCfg(): Promise<ProtectCfg> {
   const s = (await cfg<Record<string, any>>("settings")) ?? {};
   return { loss_limit: Number(s.guard_loss ?? 3000), target: Number(s.guard_target ?? 1500), floor: Number(s.protect_floor ?? 1000) };
 }
-async function dhanToken(): Promise<{ client_id: string; token: string; saved_at: string; expires_at: string } | null> {
-  const { data } = await db.rpc("srv_dhan_get");
-  return ((data ?? []) as any[])[0] ?? null;
-}
 async function protectState() {
   const { data } = await db.rpc("srv_exec_list");
-  const d = await dhanToken();
-  return { executors: data ?? [], up: await cfg("protect_up"), dhan: await cfg("protect_dhan"),
-    dhan_token: d ? { client_id: d.client_id.replace(/.(?=.{3})/g, "•"), saved_at: d.saved_at, expires_at: d.expires_at } : null };
-}
-
-/** 08:45 and then every 15 min from 09:20 to 10:30: remind to paste the Dhan token (if none for today). */
-async function dhanReminder(date: string, hhmm: string) {
-  const d = await dhanToken();
-  if (d && ist(new Date(d.saved_at)).date === date) return "token ok";
-  const r = (await cfg<{ date: string; last: string }>("dhan_remind")) ?? { date: "", last: "" };
-  const due = (r.date !== date && hhmm >= "08:45") || (r.date === date && hhmm >= "09:20" && hhmm <= "10:30" &&
-    Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3)) - (Number(r.last.slice(0, 2)) * 60 + Number(r.last.slice(3))) >= 15);
-  if (!due) return "waiting for token";
-  const app = await cfg<{ dashboard_url?: string }>("app");
-  await telegram(`🔑 Paste today's Dhan access token on the dashboard (Account Guard tab) so your P&L Exit (−₹3,000 / +₹1,500, kill switch ON) can be set. Get it from web.dhan.co → Profile → Trading & Data APIs.${app?.dashboard_url ? "" : ""}`);
-  await setCfg("dhan_remind", { date, last: hhmm });
-  return "reminded";
+  return { executors: data ?? [], up: await cfg("protect_up") };
 }
 
 const upstoxCfgDefault = (date: string): UpDay => ({ date, alerts: [], mode: "NORMAL" });
@@ -231,36 +210,11 @@ async function execSync(body: Record<string, any>) {
   const out: Record<string, any> = { idle: false, interval_ms: 5_000, actions: { upstox: [], dhan: [] }, tokens: {} };
   const tok = await token();
   if (tok) out.tokens.upstox = tok;
-  // a token Dhan has rejected today is not handed out again until a new one is saved
-  const ddNow = await cfg<DhanDay>("protect_dhan");
-  const dtRaw = await dhanToken();
-  const dt = dtRaw && !(ddNow?.date === date && ddNow.token_bad) ? dtRaw : null;
-  if (dt) out.tokens.dhan = { client_id: dt.client_id, token: dt.token };
+  // Dhan was removed from the app on 1 Dec 2026 (owner: Dhan is now investing-only, F&O off): no Dhan token or actions are sent.
 
   // results of earlier actions
   for (const r of (body.results ?? []) as { broker: string; type: string; ok: boolean; detail?: string }[]) {
     await log(r.ok ? "info" : "error", `executor ${r.broker} ${r.type}: ${r.ok ? "ok" : "FAILED"} ${r.detail ?? ""}`.trim());
-    if (r.broker === "dhan" && r.type === "SET_PNL_EXIT") {
-      const dd = (await cfg<DhanDay>("protect_dhan")) ?? { date, alerts: [] };
-      if (r.ok) { dd.pnl_exit_set = true; await telegram(`✅ Dhan P&L Exit set for today: loss ₹${cfgP.loss_limit.toLocaleString("en-IN")} · profit ₹${cfgP.target.toLocaleString("en-IN")} · kill switch ON${r.detail?.startsWith("[") ? ` · products ${r.detail.split("]")[0].slice(1)}` : ""}. Backup: if Dhan's own exit misses, this server exits your Dhan F&O positions at −₹${cfgP.loss_limit.toLocaleString("en-IN")}.`); }
-      else dd.fail_at = Date.now(); // retry after a minute, not every 5 s
-      if (!r.ok && !dd.alerts.includes("PNL_EXIT_FAIL")) { dd.alerts.push("PNL_EXIT_FAIL"); await telegram(`⚠️ Couldn't set Dhan P&L Exit: ${(r.detail ?? "").slice(0, 160)}. Please set it in the Dhan app (Profile → Trader's Controls → P&L Exit).`); }
-      await setCfg("protect_dhan", dd);
-    }
-    if (r.broker === "dhan" && r.type === "EXIT_ALL" && !r.ok) {
-      const dd = (await cfg<DhanDay>("protect_dhan")) ?? { date, alerts: [] };
-      if (!dd.alerts.includes("EXIT_FAIL")) { dd.alerts.push("EXIT_FAIL"); await setCfg("protect_dhan", dd);
-        await telegram(`⚠️ Dhan: couldn't exit your F&O positions automatically (${(r.detail ?? "").slice(0, 140)}). Please exit them in the Dhan app NOW.`); }
-    }
-    if (r.broker === "dhan" && r.type === "KILL_SWITCH") {
-      const dd = (await cfg<DhanDay>("protect_dhan")) ?? { date, alerts: [] };
-      if (r.ok) { dd.mode = "LOCKED"; await telegram(`🔒 Dhan F&O LOCKED (Kill Switch ON) at ${hhmm} — no new trades today.`); }
-      else {
-        dd.ks_fail_at = Date.now();
-        if (!dd.alerts.includes("KS_FAIL")) { dd.alerts.push("KS_FAIL"); await telegram(`⚠️ Dhan: positions are closed but the Kill Switch couldn't be switched on (${(r.detail ?? "").slice(0, 140)}). Please switch it on in the Dhan app.`); }
-      }
-      await setCfg("protect_dhan", dd);
-    }
     if (r.broker === "upstox" && !r.ok) await telegram(`⚠️ Upstox ${r.type} failed: ${(r.detail ?? "").slice(0, 160)}. Please exit your F&O positions manually now.`);
   }
 
@@ -284,38 +238,6 @@ async function execSync(body: Record<string, any>) {
     await setCfg("protect_up", day);
     await setCfg("guard_day", { date, alerts: day.alerts, pnl: s.pnl, at: hhmm, locked_by_app: day.mode === "LOCKED", open_fo: s.openFo, mode: day.mode });
   } else if (body.upstox_error) await logThrottled("warn", `executor upstox: ${String(body.upstox_error).slice(0, 200)}`);
-
-  // Dhan
-  if (dt && Array.isArray(body.dhan_positions)) {
-    let dd = await cfg<DhanDay>("protect_dhan");
-    if (!dd || dd.date !== date) dd = { date, alerts: [] };
-    // backup auto-exit switches on from settings.dhan_autoexit_from (owner chose to stay manual on 30 Nov 2026)
-    const from = String(((await cfg<Record<string, any>>("settings")) ?? {}).dhan_autoexit_from ?? "");
-    const s = dhanDecide(dd, body.dhan_positions as DhanPos[], cfgP, Boolean(from) && date >= from);
-    for (const a of s.alerts) await telegram(protectMessage("Dhan", a, s.pnl, cfgP));
-    for (const a of s.actions) if (a.type === "EXIT_ALL" || !(dd.ks_fail_at && Date.now() - dd.ks_fail_at < 60_000)) out.actions.dhan.push(a);
-    if (s.setPnlExit && ist(new Date(dt.saved_at)).date === date && !(dd.fail_at && Date.now() - dd.fail_at < 60_000)) {
-      // Dhan wants the loss as a negative amount (e.g. -3000) and the profit as a positive one
-      // all product types: carry-forward (MARGIN/NRML) option trades are not covered by an INTRADAY-only exit
-      out.actions.dhan.push({ type: "SET_PNL_EXIT", profitValue: Math.abs(cfgP.target), lossValue: -Math.abs(cfgP.loss_limit),
-        productType: ["INTRADAY", "DELIVERY"], productTypeFallbacks: [["INTRADAY", "MARGIN"], ["INTRADAY", "DELIVERY", "MARGIN"]], enableKillSwitch: true });
-    }
-    dd.at = hhmm;
-    await setCfg("protect_dhan", dd);
-  } else if (body.dhan_error) {
-    const msg = String(body.dhan_error);
-    await logThrottled("warn", `executor dhan: ${msg.slice(0, 200)}`);
-    if (/Dhan 40[13] |DH-90[16]|invalid or expired/i.test(msg)) {
-      let dd = await cfg<DhanDay>("protect_dhan");
-      if (!dd || dd.date !== date) dd = { date, alerts: [] };
-      dd.token_bad = true; dd.at = hhmm;
-      if (!dd.alerts.includes("TOKEN_BAD")) {
-        dd.alerts.push("TOKEN_BAD");
-        await telegram(`⚠️ Dhan rejected today's access token (invalid or expired), so your Dhan P&L Exit is NOT set yet. Generate a NEW token on web.dhan.co → Profile → Trading & Data APIs and paste it on the dashboard (Account Guard tab), together with your Dhan Client ID. Until then, set P&L Exit by hand in the Dhan app.`);
-      }
-      await setCfg("protect_dhan", dd);
-    }
-  }
   return out;
 }
 
@@ -356,20 +278,6 @@ Deno.serve(async (req) => {
     switch (action) {
       case "exec_approve": { const { data } = await db.rpc("srv_exec_approve", { p_id: body.id }); await log("info", "executor approved", { id: body.id }); return json({ ok: data, state: await state() }); }
       case "exec_revoke": { const { data } = await db.rpc("srv_exec_revoke", { p_id: body.id }); await log("info", "executor revoked", { id: body.id }); return json({ ok: data, state: await state() }); }
-      case "dhan_token": {
-        const client = String(body.client_id ?? "").trim(), tok = String(body.token ?? "").trim();
-        if (!/^\d{6,12}$/.test(client)) throw new HttpError(400, "Dhan client ID should be 6–12 digits");
-        if (tok.length < 50 || tok.length > 4000 || /\s/.test(tok)) throw new HttpError(400, "That doesn't look like a Dhan access token");
-        const { error } = await db.rpc("srv_dhan_save", { p_client: client, p_token: tok });
-        if (error) throw new Error(error.message);
-        const dd = await cfg<DhanDay>("protect_dhan");
-        if (dd && dd.date === ist().date) {
-          dd.pnl_exit_set = false; dd.token_bad = false; dd.alerts = dd.alerts.filter((a) => a !== "TOKEN_BAD" && a !== "PNL_EXIT_FAIL");
-          await setCfg("protect_dhan", dd);
-        }
-        await log("info", "Dhan token saved (owner)");
-        return json(await state());
-      }
       case "feed_url": {
         // One-time websocket link for Upstox's live market feed; the browser connects to Upstox directly (no token leaves the server).
         const r = await up("/v3/feed/market-data-feed/authorize");
