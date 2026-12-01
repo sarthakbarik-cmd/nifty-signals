@@ -158,6 +158,38 @@ export function trackIndex(c1Day: Candle[], s: Signal): { status: "HIT" | "MISS"
   return { status: "TIME", pts: last ? Math.round(sg * (last.c - s.close) * 100) / 100 : 0, exit_time: SIG.exit };
 }
 
+// ---------------------------------------------------------------- live alerts (owner approved after the backtest, 1 Dec 2026)
+/** Live filters: PDH/PDL + candle only (ORB dropped), signal candle closing 10:00–13:45, WITH the 09:20 morning bias. */
+export const LIVE = { setups: ["PDHL", "CANDLE"] as Setup[], from: "10:00", to: "13:59" };
+export function liveFilter(sigs: Signal[], morning: "UP" | "DOWN" | null): Signal[] {
+  return sigs.filter((s) => LIVE.setups.includes(s.setup) && s.time >= LIVE.from && s.time <= LIVE.to && morning != null &&
+    (morning === "UP") === (s.dir === "LONG"));
+}
+/** Backtest record shown until the live record has 10+ closed alerts (with 09:20 bias, Dec 2025 – Nov 2026). */
+export const BACKTEST_RECORD: Record<Setup, string> = { PDHL: "backtest 50% of 72", CANDLE: "backtest 45% of 98", ORB: "dropped" };
+const F = (x: number) => Math.round(x).toLocaleString("en-IN");
+export function alertText(s: Signal, o: { strike?: number | null; type?: string | null; ltp?: number | null; practice?: boolean; record?: string }): string {
+  const up = s.dir === "LONG", arrow = up ? "↑" : "↓";
+  const head = `${up ? "🟢" : "🔴"} ${s.kind.toUpperCase()} · NIFTY ${arrow} · ${s.time} candle`;
+  const why = s.setup === "PDHL"
+    ? `Close ${F(s.close)} ${up ? "above" : "below"} ${s.level} ${F(s.level_price)}`
+    : `${s.kind} at ${s.level} ${F(s.level_price)} · close ${F(s.close)}`;
+  const idea = o.strike ? `Idea: ${F(o.strike)} ${o.type}${o.ltp ? ` ≈ ₹${o.ltp}` : ""} · invalid ${up ? "below" : "above"} ${F(s.invalid)}` : `Invalid ${up ? "below" : "above"} ${F(s.invalid)}`;
+  return [o.practice ? "🔒 Real account locked — PRACTICE ONLY" : "", head, `${why} · with trend + 09:20 bias`, idea,
+    `Track: +30 / −20 pts · ${o.record ?? BACKTEST_RECORD[s.setup]}`].filter(Boolean).join("\n");
+}
+/** ATM option result for a tracked alert: bought at the open of the signal minute, sold at the close of the exit minute (or 15:14). */
+export function trackOption(optC1: Candle[], s: Signal, exitTime: string): { entry: number; exit: number } | null {
+  let entry: number | null = null, exit: number | null = null;
+  const last = exitTime >= SIG.exit ? "15:14" : exitTime;
+  for (const k of optC1) {
+    const m = candleSlot(k.t);
+    if (entry == null && m >= s.time) entry = k.o;
+    if (m <= last) exit = k.c; else break;
+  }
+  return entry != null && exit != null ? { entry, exit } : null;
+}
+
 /** Apply the 5-a-day cap (first come, first sent) — signals sorted by time. */
 export function capPerDay(sigs: Signal[], n = SIG.maxPerDay): Signal[] {
   const count = new Map<string, number>();

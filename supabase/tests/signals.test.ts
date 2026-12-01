@@ -61,3 +61,23 @@ Deno.test("morning bias at 09:20: above CPR up, below down, inside CPR / near PD
   const day = (p: number) => [{ t: "2026-12-02T09:15:00+05:30", o: 1, h: 1, l: 1, c: 1 }, { t: "2026-12-02T09:20:00+05:30", o: p, h: p, l: p, c: p }];
   eq([morningBias(day(26050), lv).bias, morningBias(day(25900), lv).bias, morningBias(day(25980), lv).bias, morningBias(day(25960), lv).bias], ["UP", "DOWN", null, null]);
 });
+
+Deno.test("live filter: PDH/PDL + candle only, 10:00–13:45 closes, with the 09:20 bias", async () => {
+  const { liveFilter, alertText } = await import("../functions/_shared/signals.ts");
+  const S = (setup: string, dir: string, time: string) => ({ setup, kind: "PDH breakout", dir, date: "2026-12-02", time, close: 26010, level: "PDH", level_price: 26000, invalid: 25980 }) as Signal;
+  const sigs = [S("PDHL", "LONG", "10:00"), S("ORB", "LONG", "10:15"), S("CANDLE", "LONG", "09:45"), S("CANDLE", "SHORT", "11:00"), S("PDHL", "LONG", "13:45"), S("PDHL", "LONG", "14:00")];
+  eq(liveFilter(sigs, "UP").map((s) => `${s.setup} ${s.time}`), ["PDHL 10:00", "PDHL 13:45"]);
+  eq(liveFilter(sigs, null), []);
+  eq(liveFilter(sigs, "DOWN").map((s) => `${s.setup} ${s.dir}`), ["CANDLE SHORT"]);
+  const t = alertText(sigs[0], { strike: 26000, type: "CE", ltp: 98.5, practice: true });
+  ok(t.startsWith("🔒 Real account locked — PRACTICE ONLY\n🟢 PDH BREAKOUT · NIFTY ↑ · 10:00 candle"));
+  ok(t.includes("Close 26,010 above PDH 26,000") && t.includes("Idea: 26,000 CE ≈ ₹98.5 · invalid below 25,980") && t.includes("backtest 50% of 72"));
+});
+
+Deno.test("option tracking: open of the signal minute → close of the exit minute", async () => {
+  const { trackOption } = await import("../functions/_shared/signals.ts");
+  const m = (hhmm: string, o: number, c: number) => ({ t: `2026-12-02T${hhmm}:00+05:30`, o, h: Math.max(o, c), l: Math.min(o, c), c });
+  const s = { setup: "PDHL", kind: "x", dir: "LONG", date: "2026-12-02", time: "10:00", close: 1, level: "", level_price: 1, invalid: 0 } as Signal;
+  eq(trackOption([m("09:59", 90, 91), m("10:00", 92, 95), m("10:05", 96, 108), m("10:06", 108, 110)], s, "10:05"), { entry: 92, exit: 108 });
+  eq(trackOption([m("10:00", 92, 95), m("15:14", 80, 78), m("15:15", 77, 76)], s, "15:15"), { entry: 92, exit: 78 });
+});
