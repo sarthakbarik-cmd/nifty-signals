@@ -272,10 +272,69 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
-/* ---------- tablet */
-@media (max-width: 1100px) {
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* ---------- layouts shared by laptop + iPad */
+/* Overview: chart left, tiles (2×2) + broker + guard right. Tall live chart that fills the screen height. */
+.ov-col .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ov-col .tile { padding: 14px 16px; }
+.ov-col .tile b { font-size: 22px; }
+#lv-chart.live, #pc-chart.chart-box.live { height: clamp(380px, calc(100vh - 250px), 760px); }
+/* Practice Desk as a terminal: chart + book on the left, ladder + ticket on the right */
+.pd-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(330px, 380px); gap: 0 18px; align-items: start; }
+.pd-main { grid-column: 1; grid-row: 1; min-width: 0; }
+.pd-side { grid-column: 2; grid-row: 1 / span 2; min-width: 0; position: sticky; top: 16px; }
+.pd-book { grid-column: 1; grid-row: 2; min-width: 0; }
+.pd-side #p-ladder { position: relative; max-height: clamp(240px, calc(100vh - 520px), 520px); overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--line-soft); border-radius: 10px; }
+.pd-side #p-ladder th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+.pd-side .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pd-side .p-ticket input[type=number] { width: 100%; }
+.pd-side .p-ticket { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pd-side .p-ticket .p-check { grid-column: 1 / -1; }
+.pd-side #p-buy { width: 100%; }
+/* two cards side by side (Account Guard) */
+.cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; align-items: start; }
+
+/* ---------- iPad / tablet (761–1366 px): icon-only sidebar */
+@media (min-width: 761px) and (max-width: 1366px) {
+  #app { grid-template-columns: 72px minmax(0, 1fr); background: linear-gradient(90deg, var(--side) 71px, var(--line) 71px 72px, transparent 72px); }
+  .side { padding: 18px 10px 14px; gap: 18px; align-items: center; padding-top: max(18px, env(safe-area-inset-top)); }
+  .side .brand { padding: 0; }
+  .side .brand > div:last-child { display: none; }
+  .logo { width: 40px; height: 40px; border-radius: 11px; font-size: 16px; }
+  .tabs { align-items: center; gap: 6px; }
+  .tabs button { width: 52px; height: 52px; min-height: 52px; padding: 0; justify-content: center; font-size: 0; gap: 0; border-radius: 14px; }
+  .tabs button svg { width: 22px; height: 22px; }
+  .nav-sect { font-size: 0; padding: 6px 0; width: 28px; border-top: 1px solid var(--line); margin-top: 6px; }
+  .side-foot { padding: 10px 0 0; border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .side-status { font-size: 0; margin: 0; }
+  .side-status::before { width: 10px; height: 10px; }
+  #user-box { font-size: 0; justify-content: center; }
+  #user-box button { font-size: 11px; padding: 4px 6px; min-height: 32px; border-radius: 8px; }
+  .content { padding: 24px 24px 48px; padding-right: max(24px, env(safe-area-inset-right)); max-width: none; }
+  .pagehead { margin-bottom: 16px; }
+}
+
+/* ---------- narrower screens (iPad portrait and below): stack */
+@media (max-width: 1000px) {
   .ov-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .ov-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; align-items: start; }
+  .ov-col .tiles { grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #lv-chart.live { height: clamp(360px, 48vh, 600px); }
+  .pd-grid { grid-template-columns: minmax(0, 1fr); }
+  .pd-main, .pd-side, .pd-book { grid-column: 1; grid-row: auto; position: static; }
+  .pd-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; align-items: start; }
+  .pd-side #p-ladder { max-height: 460px; }
+  #pc-chart.chart-box.live { height: clamp(360px, 45vh, 600px); }
+  .cols2 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- touch screens: comfortable tap targets, no double-tap zoom */
+@media (pointer: coarse) {
+  button, select, input, a { touch-action: manipulation; }
+  input, button, select { min-height: 44px; }
+  .seg button, button.tool { min-height: 38px; padding: 4px 14px; font-size: 13.5px; }
+  button.ltp { min-height: 42px; min-width: 92px; font-size: 15px; }
+  .ladder-p td { padding: 4px 6px; }
 }
 
 /* ---------- phone: sidebar becomes a top bar */
@@ -305,4 +364,8 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
   .tile b { font-size: 21px; }
   .setup { grid-template-columns: minmax(0, 1fr) auto; }
   .setup .pill { grid-column: 1 / -1; justify-self: start; }
+  .ov-col, .pd-side { grid-template-columns: minmax(0, 1fr); }
+  .ov-col .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #lv-chart.live, #pc-chart.chart-box.live { height: 320px; }
+  .side { padding-top: max(12px, env(safe-area-inset-top)); }
 }

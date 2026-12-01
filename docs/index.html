@@ -2,8 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Nifty Desk</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="icons/favicon.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Nifty Desk" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#f4f5f8" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0c0e13" media="(prefers-color-scheme: dark)" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -30,13 +37,13 @@
     <aside class="side">
       <div class="brand"><div class="logo">N</div><div><b>Nifty Desk</b><small>Signals · Practice · Guard</small></div></div>
       <nav class="tabs" role="tablist">
-        <button role="tab" data-tab="today" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5"/></svg>Overview</button>
-        <button role="tab" data-tab="signals" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Setups</button>
-        <button role="tab" data-tab="results" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M5 20V11M11 20V5M17 20v-7M3 20h18"/></svg>Performance</button>
-        <button role="tab" data-tab="practice" aria-selected="false"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/></svg>Practice Desk</button>
-        <button role="tab" data-tab="guard" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 3.5v5c0 4.6-3.2 7.9-7.5 9-4.3-1.1-7.5-4.4-7.5-9v-5z"/></svg>Account Guard</button>
+        <button role="tab" data-tab="today" title="Overview" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5"/></svg>Overview</button>
+        <button role="tab" data-tab="signals" title="Setups" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Setups</button>
+        <button role="tab" data-tab="results" title="Performance" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M5 20V11M11 20V5M17 20v-7M3 20h18"/></svg>Performance</button>
+        <button role="tab" data-tab="practice" title="Practice Desk" aria-selected="false"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/></svg>Practice Desk</button>
+        <button role="tab" data-tab="guard" title="Account Guard" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 3.5v5c0 4.6-3.2 7.9-7.5 9-4.3-1.1-7.5-4.4-7.5-9v-5z"/></svg>Account Guard</button>
         <span class="nav-sect">System</span>
-        <button role="tab" data-tab="data" aria-selected="false"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg>Data &amp; Logs</button>
+        <button role="tab" data-tab="data" title="Data &amp; Logs" aria-selected="false"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg>Data &amp; Logs</button>
       </nav>
       <div class="side-foot">
         <div id="side-status" class="side-status">–</div>
@@ -66,6 +73,12 @@
           </section>
 
           <div class="ov-col">
+            <div id="ov-tiles" class="tiles">
+              <div class="tile"><span>Trend Rider · paper P&amp;L</span><b>–</b><small>&nbsp;</small></div>
+              <div class="tile"><span>Win rate</span><b>–</b><small>&nbsp;</small></div>
+              <div class="tile"><span>Today · real account</span><b>–</b><small>&nbsp;</small></div>
+              <div class="tile"><span>Practice desk</span><b>–</b><small>&nbsp;</small></div>
+            </div>
             <section class="card">
               <h2>Broker connection</h2>
               <div id="upstox-status" class="status">Loading…</div>
@@ -82,13 +95,6 @@
               <table id="ov-guard" class="lv-list"><tr><td class="hint">Loading…</td></tr></table>
             </section>
           </div>
-        </div>
-
-        <div id="ov-tiles" class="tiles">
-          <div class="tile"><span>Trend Rider · paper P&amp;L</span><b>–</b><small>&nbsp;</small></div>
-          <div class="tile"><span>Win rate</span><b>–</b><small>&nbsp;</small></div>
-          <div class="tile"><span>Today · real account</span><b>–</b><small>&nbsp;</small></div>
-          <div class="tile"><span>Practice desk</span><b>–</b><small>&nbsp;</small></div>
         </div>
 
         <section class="card">
@@ -146,6 +152,8 @@
       <!-- ================= PRACTICE DESK ================= -->
       <div id="tab-practice" class="hidden">
         <div class="pagehead"><h1>Practice Desk</h1><p>Paper trades on live prices with ₹50,000 capital and no limits, so we can study your natural trading pattern.</p></div>
+        <div class="pd-grid">
+        <div class="pd-main">
         <section class="card">
           <div class="card-head">
             <h2 id="pc-title">Chart</h2>
@@ -159,6 +167,8 @@
           <p id="pc-msg" class="hint"></p>
           <p class="credit">Live prices from Upstox · <a href="https://www.tradingview.com/" target="_blank" rel="noopener">Charting by TradingView</a></p>
         </section>
+        </div>
+        <div class="pd-side">
         <section class="card">
           <div class="card-head"><h2>Practice desk <span class="pill">paper</span></h2><button id="p-refresh">Refresh</button></div>
           <div id="p-kpis" class="kpis"></div>
@@ -183,18 +193,20 @@
           <button id="p-buy" class="primary" disabled>Paper buy</button>
           <p id="p-msg" class="hint"></p>
         </section>
-        <section class="card">
+        </div>
+        <section class="card pd-book">
           <h2>Today's book</h2>
           <div id="p-trades"></div>
-          <p class="hint">Rules: SL and target required · each trade also closes at +₹1,500 · max 3 trades a day · 30-minute cooldown after a loss ·
-            locked once today's loss (closed + open risk) would pass ₹3,000. Trail SL: at +1×SL the SL moves to entry, at +1.5×SL it locks +0.5×SL,
-            then follows 1×SL below the high.</p>
+          <p class="hint">No limits on the Practice Desk: ₹50,000 paper capital, SL and target optional, open trades close at 15:15.
+            Trail SL: at +1×SL the SL moves to entry, at +1.5×SL it locks +0.5×SL, then follows 1×SL below the high.</p>
         </section>
+        </div>
       </div>
 
       <!-- ================= ACCOUNT GUARD ================= -->
       <div id="tab-guard" class="hidden">
         <div class="pagehead"><h1>Account Guard</h1><p>Daily limits on your real Upstox trading account: −₹3,000 loss · +₹1,500 target.</p></div>
+        <div class="cols2">
         <section class="card">
           <div class="card-head"><h2>Daily limit watcher</h2><span id="g-status" class="pill">–</span></div>
           <p class="hint">Reads your real Upstox P&amp;L every minute (09:15–15:30). At the daily limit it locks NSE &amp; BSE F&amp;O with
@@ -212,6 +224,7 @@
           <div id="x-up" class="kpis"></div>
           <p id="x-msg" class="hint"></p>
         </section>
+        </div>
       </div>
 
       <!-- ================= DATA & LOGS ================= -->

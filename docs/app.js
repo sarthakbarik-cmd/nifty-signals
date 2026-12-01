@@ -756,6 +756,12 @@ async function practiceRefresh() {
         <td><b>${num(x.strike, 0)}</b></td>
         <td><button class="ltp" data-k="${esc(x.pe.key)}" data-s="${x.strike}" data-t="PE" data-l="${x.pe.ltp ?? ""}">${num(x.pe.ltp)}</button></td></tr>`).join("")}
     </table></div>`;
+    // when the ladder scrolls in its own box (iPad / laptop layout), keep the at-the-money strike in view once per expiry
+    const box = $("p-ladder"), atmRow = box.querySelector("tr.atm");
+    if (atmRow && box.scrollHeight > box.clientHeight + 4 && P.centered !== `${P.u}@${P.expiry}`) {
+      box.scrollTop = Math.max(0, atmRow.offsetTop - (box.clientHeight - atmRow.offsetHeight) / 2);
+      P.centered = `${P.u}@${P.expiry}`;
+    }
     const keys = new Map();
     document.querySelectorAll("#p-ladder .ltp").forEach((b) => {
       if (b.dataset.k) keys.set(b.dataset.k, [...(keys.get(b.dataset.k) ?? []), b]);
@@ -916,4 +922,9 @@ async function loadOverview() {
 
 if (new URLSearchParams(location.search).get("upstox") === "ok") {
   history.replaceState(null, "", location.pathname);
+}
+
+// Home-screen web app: cache the app's own files for a fast start (live data is never cached — see sw.js).
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch((e) => console.warn("service worker not registered:", e.message));
 }
