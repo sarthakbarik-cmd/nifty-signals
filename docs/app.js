@@ -741,7 +741,7 @@ async function loadExpiries() {
   const r = await trader("expiries", { u: P.u });
   P.expiry = r.expiries[0] ?? null; P.lot = r.lot_size;
   $("p-exp").innerHTML = r.expiries.map((e) => `<option value="${e}">${esc(fmtDay(e))}</option>`).join("");
-  const d = P.unders[P.u]; $("p-tgt").value = d.tgt; $("p-sl").value = d.sl; P.sel = null; renderTicket();
+  P.sel = null; renderTicket(); // target / SL start empty: optional on the Practice Desk
 }
 async function practiceRefresh() {
   if (P.busy || !P.expiry) return;
@@ -772,10 +772,13 @@ async function practiceRefresh() {
 }
 function renderTicket() {
   const lots = +$("p-lots").value || 1, sl = +$("p-sl").value, tgt = +$("p-tgt").value, qty = lots * (P.lot || 0);
-  $("p-buy").disabled = !P.sel || !(sl > 0) || !(tgt > 0);
+  $("p-buy").disabled = !P.sel;
   $("p-sel").innerHTML = P.sel ? `<b>${P.u} ${num(P.sel.strike, 0)} ${P.sel.side}</b> · ${esc(fmtDay(P.expiry))} · live ₹${num(P.sel.ltp)}` : "Tap a CE or PE price above to choose a contract.";
-  $("p-preview").textContent = P.sel && sl > 0 && tgt > 0
-    ? `Qty ${qty} · SL ₹${num(P.sel.ltp - sl)} (risk ≈ ₹${Math.round(sl * qty + 60).toLocaleString("en-IN")}) · Target ₹${num(P.sel.ltp + tgt)} (≈ +₹${Math.round(tgt * qty).toLocaleString("en-IN")})${$("p-trail").checked ? " · trailing on" : ""}` : "";
+  $("p-preview").textContent = P.sel
+    ? [`Qty ${qty} · needs ≈ ₹${Math.round(P.sel.ltp * qty).toLocaleString("en-IN")}`,
+       sl > 0 ? `SL ₹${num(P.sel.ltp - sl)} (risk ≈ ₹${Math.round(sl * qty + 60).toLocaleString("en-IN")})` : "no SL",
+       tgt > 0 ? `Target ₹${num(P.sel.ltp + tgt)} (≈ +₹${Math.round(tgt * qty).toLocaleString("en-IN")})` : "no target",
+       sl > 0 && $("p-trail").checked ? "trailing on" : ""].filter(Boolean).join(" · ") : "";
 }
 ["p-lots", "p-sl", "p-tgt", "p-trail"].forEach((id) => ($(id).oninput = renderTicket));
 $("p-u").onchange = async () => { P.u = $("p-u").value; P.sel = null; await loadExpiries(); practiceRefresh(); pcLoad(); };
@@ -785,7 +788,7 @@ $("p-buy").onclick = async () => {
   if (!P.sel) return;
   $("p-buy").disabled = true; $("p-msg").textContent = "Placing paper trade…";
   try {
-    const st = await trader("place", { u: P.u, key: P.sel.key, lots: +$("p-lots").value, tgt_pts: +$("p-tgt").value, sl_pts: +$("p-sl").value, trail: $("p-trail").checked });
+    const st = await trader("place", { u: P.u, key: P.sel.key, lots: +$("p-lots").value, tgt_pts: +$("p-tgt").value || 0, sl_pts: +$("p-sl").value || 0, trail: $("p-trail").checked });
     $("p-msg").textContent = "📝 Paper trade opened."; renderPracticeState(st);
   } catch (e) { $("p-msg").textContent = `⛔ ${e.message}`; }
   finally { renderTicket(); }
@@ -793,12 +796,12 @@ $("p-buy").onclick = async () => {
 function renderPracticeState(st) {
   P.trades = st.trades ?? []; P.hasOpen = P.trades.some((t) => t.status === "OPEN"); pcTrades();
   const kpi = (l, v, c = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b></div>`;
-  const used = st.trades.length;
+  const ac = st.account ?? { balance: 0, available: 0, in_use: 0 }, cap = st.rules?.capital ?? 50000;
   $("p-kpis").innerHTML = [
-    kpi("Practice P&L today", rs(st.realised), st.realised >= 0 ? "up" : "down"),
-    kpi("Trades", `${used} / ${st.rules.max_trades}`),
-    kpi("Loss budget left", `₹${num(st.budget_left, 0)}`),
-    kpi("Open risk", `₹${num(st.open_risk, 0)}`),
+    kpi("Paper balance", `₹${num(ac.balance, 0)}`, ac.balance >= cap ? "up" : "down"),
+    kpi("Available", `₹${num(ac.available, 0)}`),
+    kpi("P&L today", rs(st.realised), st.realised >= 0 ? "up" : "down"),
+    kpi("Trades today", `${st.trades.length}`),
   ].join("");
   $("p-blocked").classList.toggle("hidden", !st.blocked);
   $("p-blocked").textContent = st.blocked ? `🔒 ${st.blocked}` : "";
@@ -897,7 +900,7 @@ async function loadOverview() {
     const day = g.day && g.day.date === gs.date ? g.day : null, pnl = day?.pnl ?? 0;
     tiles[2] = tile("Today · real account", day ? rupee(pnl) : "₹0",
       `Limit −₹${num(lim.loss_limit, 0)} · ${pnl < 0 ? Math.min(100, Math.round((-pnl / lim.loss_limit) * 100)) : 0}% used`, pnl >= 0 ? "up" : "down");
-    tiles[3] = tile("Practice desk", rupee(gs.realised ?? 0), `${gs.trades.length} of ${gs.rules.max_trades} trades used`, (gs.realised ?? 0) >= 0 ? "up" : "down");
+    tiles[3] = tile("Practice desk", rupee(gs.realised ?? 0), `${gs.trades.length} trade${gs.trades.length === 1 ? "" : "s"} today · balance ₹${num(gs.account?.balance ?? 0, 0)}`, (gs.realised ?? 0) >= 0 ? "up" : "down");
     const pr = gs.protect ?? {}, up = pr.up && pr.up.date === gs.date ? pr.up : null, dd = pr.dhan && pr.dhan.date === gs.date ? pr.dhan : null;
     const ex = (pr.executors ?? []).find((e) => e.paired);
     const locked = Boolean(g.lock) || up?.mode === "LOCKED";

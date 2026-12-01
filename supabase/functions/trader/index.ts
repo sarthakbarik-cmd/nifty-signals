@@ -11,7 +11,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
 import {
-  type GuardDay, guardMessage, guardStep, type Position, PRACTICE_DEFAULTS, practiceGate, practiceTick, type PTrade, UNDERLYINGS,
+  type GuardDay, guardMessage, guardStep, type Position, PRACTICE_DEFAULTS, practiceAccount, practiceGate, type PracticeRules, practiceTick, type PTrade, UNDERLYINGS,
 } from "../_shared/practice.ts";
 import { sendTelegram } from "../_shared/notify.ts";
 import { dhanDecide, type DhanDay, type DhanPos, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
@@ -61,7 +61,10 @@ async function ltps(keys: string[]): Promise<Record<string, number>> {
   return out;
 }
 
-async function rules() { const s = await cfg<Record<string, any>>("settings"); return { ...PRACTICE_DEFAULTS, ...((s?.practice_rules ?? {}) as Partial<typeof PRACTICE_DEFAULTS>) }; }
+async function rules(): Promise<PracticeRules> {
+  const s = (await cfg<Record<string, any>>("settings"))?.practice_rules ?? {};
+  return { ...PRACTICE_DEFAULTS, ...(s.capital ? { capital: Number(s.capital) } : {}), ...(s.capital_from ? { capital_from: String(s.capital_from) } : {}) };
+}
 async function todays(date: string): Promise<(PTrade & Record<string, any>)[]> {
   const { data, error } = await db.from("practice_trades").select("*").eq("date", date).order("id");
   if (error) throw new Error(error.message);
@@ -88,15 +91,20 @@ async function tick(now = new Date()) {
   return changed;
 }
 
+/** All practice trades counted in the paper balance (since capital_from). */
+async function accountTrades(r: PracticeRules): Promise<PTrade[]> {
+  const { data, error } = await db.from("practice_trades").select("date,status,qty,entry_price,sl_price,target_price,sl_pts,tgt_pts,trail,high_water,pnl_rs")
+    .gte("date", r.capital_from);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as PTrade[];
+}
+
 async function state() {
   const now = new Date(), { date } = ist(now), r = await rules();
   const trades = await todays(date);
   const closed = trades.filter((t) => t.status !== "OPEN");
   const realised = closed.reduce((a, t) => a + (t.pnl_rs ?? 0), 0);
-  const openRisk = trades.filter((t) => t.status === "OPEN").reduce((a, t) => a + Math.max(0, (t.entry_price - t.sl_price) * t.qty), 0);
-  const gate = practiceGate(trades, 0, now.toISOString(), r);
-  return { date, rules: r, trades, realised: Math.round(realised), open_risk: Math.round(openRisk),
-    budget_left: Math.max(0, Math.round(r.loss_limit + Math.min(0, realised) - openRisk)), blocked: gate,
+  return { date, rules: r, trades, realised: Math.round(realised), account: practiceAccount(await accountTrades(r), r), blocked: null,
     guard: { day: await cfg("guard_day"), lock: await cfg("guard_lock"), limits: await guardCfg() }, underlyings: UNDERLYINGS,
     protect: await protectState() };
 }
@@ -409,20 +417,19 @@ Deno.serve(async (req) => {
       case "place": {
         const u = UNDERLYINGS[String(body.u)]; if (!u) throw new HttpError(400, "unknown underlying");
         const lots = Math.floor(Number(body.lots)), sl = Number(body.sl_pts), tgt = Number(body.tgt_pts);
-        if (!(lots >= 1 && lots <= 20)) throw new HttpError(400, "lots must be 1–20");
-        if (!(sl > 0)) throw new HttpError(400, "a stop-loss is required");
-        if (!(tgt > 0)) throw new HttpError(400, "a target is required");
+        if (!(lots >= 1 && lots <= 100)) throw new HttpError(400, "lots must be 1–100");
+        if (!(sl >= 0) || !(tgt >= 0)) throw new HttpError(400, "stop-loss / target must be 0 (none) or more");
         const c = ((await up(`/v2/option/contract?instrument_key=${enc(u.key)}`)).data ?? []) as any[];
         const con = c.find((x) => x.instrument_key === body.key);
         if (!con) throw new HttpError(400, "contract not found");
         const r = await rules(), now = new Date(), { date, hhmm } = ist(now);
         if (hhmm < "09:15" || hhmm >= "15:15") throw new HttpError(400, "practice trades only 09:15–15:15");
         const qty = lots * Number(con.lot_size);
-        const gate = practiceGate(await todays(date), sl * qty + r.cost, now.toISOString(), r);
-        if (gate) throw new HttpError(409, gate);
         const ltp = (await ltps([con.instrument_key]))[con.instrument_key];
         if (!ltp) throw new HttpError(502, "no live price for this option");
         const entry = Math.round((ltp + r.slippage) * 100) / 100;
+        const gate = practiceGate(await accountTrades(r), entry * qty, r);
+        if (gate) throw new HttpError(409, gate);
         const row = { date, underlying: String(body.u), instrument_key: con.instrument_key, symbol: con.trading_symbol, side: con.instrument_type,
           strike: Number(con.strike_price), expiry: String(con.expiry).slice(0, 10), lots, lot_size: Number(con.lot_size), qty, entry_at: now.toISOString(),
           entry_price: entry, sl_pts: sl, tgt_pts: tgt, sl_price: Math.round((entry - sl) * 100) / 100, target_price: Math.round((entry + tgt) * 100) / 100,

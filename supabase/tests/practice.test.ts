@@ -1,29 +1,32 @@
-import { guardStep, practiceGate, practiceTick, type PTrade, trailSl } from "../functions/_shared/practice.ts";
+import { guardStep, practiceAccount, practiceGate, practiceTick, type PTrade, trailSl } from "../functions/_shared/practice.ts";
 import { eq, ok } from "./helpers.ts";
 
-const T = (o: Partial<PTrade> = {}): PTrade => ({ date: "2026-11-30", status: "OPEN", qty: 65, entry_price: 100, sl_price: 90, target_price: 120,
+const T = (o: Partial<PTrade> = {}): PTrade => ({ date: "2026-12-01", status: "OPEN", qty: 65, entry_price: 100, sl_price: 90, target_price: 120,
   sl_pts: 10, tgt_pts: 20, trail: false, high_water: 100, ...o });
 
-Deno.test("practice gate: max trades, loss lock, cooldown, worst-case budget", () => {
-  const now = "2026-11-30T05:00:00Z";
-  eq(practiceGate([], 650, now), null);
-  ok(String(practiceGate([T({ status: "SL" }), T({ status: "TARGET" }), T({ status: "SL" })], 650, now)).startsWith("max 3"));
-  ok(String(practiceGate([T({ status: "SL", pnl_rs: -3100, exit_at: "2026-11-30T03:00:00Z" })], 650, now)).startsWith("day locked"));
-  ok(String(practiceGate([T({ status: "SL", pnl_rs: -710, exit_at: "2026-11-30T04:45:00Z" })], 650, now)).startsWith("cooldown"));
-  eq(practiceGate([T({ status: "SL", pnl_rs: -710, exit_at: "2026-11-30T04:20:00Z" })], 650, now), null); // 40 min ago
-  ok(String(practiceGate([T({ status: "SL", pnl_rs: -2000, exit_at: "2026-11-30T03:00:00Z" })], 1300, now)).includes("could take today's loss to ₹3300"));
+Deno.test("practice account: ₹50k + closed P&L since capital_from, minus premium in open trades", () => {
+  const trades = [T({ status: "SL", pnl_rs: -710 }), T({ status: "TARGET", pnl_rs: 1240 }), T(), T({ date: "2026-11-30", status: "SL", pnl_rs: -5000 })];
+  eq(practiceAccount(trades), { balance: 50530, in_use: 6500, available: 44030 });
 });
 
-Deno.test("trailing: +10 → entry, +15 → +5, then 10 behind the high", () => {
+Deno.test("practice gate: no trade-count / loss / cooldown limits — only the paper balance", () => {
+  const many = Array.from({ length: 8 }, () => T({ status: "SL", pnl_rs: -1000, exit_at: "2026-12-01T05:00:00Z" }));
+  eq(practiceGate(many, 6500), null); // 8 losing trades today, −₹8,000: still allowed
+  ok(String(practiceGate([], 50000)).startsWith("not enough paper balance")); // ₹50,000 premium + ₹60 > ₹50,000
+});
+
+Deno.test("trailing: +10 → entry, +15 → +5, then 10 behind the high; nothing to trail without an SL", () => {
   const t = T({ trail: true });
   eq([trailSl(t, 105), trailSl(t, 110), trailSl(t, 115), trailSl(t, 118)], [90, 100, 105, 108]);
   eq(trailSl(T(), 118), 90); // trail off
+  eq(trailSl(T({ trail: true, sl_pts: 0, sl_price: 0 }), 150), 0);
 });
 
-Deno.test("practice tick: SL, target, ₹1,500 cap, trailing exit", () => {
+Deno.test("practice tick: SL, target, trailing exit; optional SL / target; no ₹ cap", () => {
   eq(practiceTick(T(), 89).exit!.status, "SL");
   eq(practiceTick(T(), 121).exit!.status, "TARGET");
-  eq(practiceTick(T({ qty: 195, target_price: 200 }), 108).exit!.status, "CAP"); // 8 × 195 = ₹1,560
+  eq(practiceTick(T({ qty: 650, target_price: 200, tgt_pts: 100 }), 150).exit, null); // +₹32,500 open: no cap
+  eq(practiceTick(T({ sl_pts: 0, sl_price: 0, tgt_pts: 0, target_price: 0 }), 40).exit, null); // no SL, no target
   const t = T({ trail: true, high_water: 118, sl_price: 108 });
   const x = practiceTick(t, 107);
   eq([x.exit!.status, x.exit!.price, x.exit!.pnl], ["TRAIL", 106.5, Math.round(6.5 * 65 - 60)]);

@@ -1,13 +1,14 @@
 // Practice (paper) trading rules + the real-account discipline watcher. Pure: no I/O.
-// Owner's rules (28 Nov 2026):
-//  Practice: SL and target required (defaults by underlying); each trade also closes at +₹1,500; max 3 trades a day;
-//            30-min cooldown after a losing trade; locked for the day once today's loss (closed + open risk) would reach ₹3,000.
+// Practice: see PRACTICE_DEFAULTS below (rules removed 1 Dec 2026).
 //  Trailing (optional per trade): at +1×SL → SL to entry; at +1.5×SL → lock +0.5×SL; then trail 1×SL behind the high.
 //  Watcher (real Upstox account, read-only + Kill Switch): alerts at 50% / 80% of the loss limit; at −₹3,000 or +₹1,500
 //            the F&O segments are locked with Upstox's Kill Switch as soon as no F&O position is open. Never places orders.
 
-export interface PracticeRules { loss_limit: number; per_trade_cap: number; max_trades: number; cooldown_min: number; cost: number; slippage: number }
-export const PRACTICE_DEFAULTS: PracticeRules = { loss_limit: 3000, per_trade_cap: 1500, max_trades: 3, cooldown_min: 30, cost: 60, slippage: 0.5 };
+// 1 Dec 2026 (owner): the Practice Desk is now a plain ₹50,000 paper account with NO discipline rules — no trade count, loss lock,
+// cooldown or ₹ cap, and SL / target are optional — so the owner's natural pattern can be studied. The only check: a trade's premium
+// must fit the available balance (capital + closed P&L since `capital_from` − premium in open trades). Intraday: open trades close at 15:15.
+export interface PracticeRules { capital: number; capital_from: string; cost: number; slippage: number }
+export const PRACTICE_DEFAULTS: PracticeRules = { capital: 50000, capital_from: "2026-12-01", cost: 60, slippage: 0.5 };
 
 export const UNDERLYINGS: Record<string, { key: string; tgt: number; sl: number; step: number }> = {
   "NIFTY": { key: "NSE_INDEX|Nifty 50", tgt: 20, sl: 10, step: 50 },
@@ -24,28 +25,26 @@ export interface PTrade {
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
-const openRisk = (t: PTrade) => Math.max(0, (t.entry_price - t.sl_price) * t.qty);
 
-/** Why a new practice trade is refused (null = allowed). `now` is an ISO time. */
-export function practiceGate(today: PTrade[], newRisk: number, now: string, r: PracticeRules = PRACTICE_DEFAULTS): string | null {
-  if (today.length >= r.max_trades) return `max ${r.max_trades} trades for today already taken`;
-  const closed = today.filter((t) => t.status !== "OPEN");
-  const realised = closed.reduce((a, t) => a + (t.pnl_rs ?? 0), 0);
-  if (-realised >= r.loss_limit) return `day locked: today's loss ₹${Math.round(-realised)} reached the ₹${r.loss_limit} limit`;
-  const lastLoss = closed.filter((t) => (t.pnl_rs ?? 0) < 0 && t.exit_at).map((t) => t.exit_at!).sort().pop();
-  if (lastLoss) {
-    const until = Date.parse(lastLoss) + r.cooldown_min * 60_000;
-    if (Date.parse(now) < until) return `cooldown after a loss: next trade allowed at ${new Date(until).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false })}`;
-  }
-  const open = today.filter((t) => t.status === "OPEN").reduce((a, t) => a + openRisk(t), 0);
-  const worst = Math.max(0, -realised) + open + newRisk;
-  if (worst > r.loss_limit) return `this trade could take today's loss to ₹${Math.round(worst)} (limit ₹${r.loss_limit}): use a smaller size or SL`;
+/** Paper account: balance = capital + closed P&L since capital_from; available = balance − premium held in open trades. */
+export function practiceAccount(trades: PTrade[], r: PracticeRules = PRACTICE_DEFAULTS) {
+  const mine = trades.filter((t) => t.date >= r.capital_from);
+  const realised = mine.filter((t) => t.status !== "OPEN").reduce((a, t) => a + (t.pnl_rs ?? 0), 0);
+  const inUse = mine.filter((t) => t.status === "OPEN").reduce((a, t) => a + t.entry_price * t.qty, 0);
+  const balance = Math.round(r.capital + realised);
+  return { balance, in_use: Math.round(inUse), available: Math.round(balance - inUse) };
+}
+
+/** Why a new practice trade is refused (null = allowed): only when its premium + charges exceed the available balance. */
+export function practiceGate(all: PTrade[], cost: number, r: PracticeRules = PRACTICE_DEFAULTS): string | null {
+  const a = practiceAccount(all, r);
+  if (cost + r.cost > a.available) return `not enough paper balance: this trade needs ₹${Math.round(cost + r.cost).toLocaleString("en-IN")}, available ₹${a.available.toLocaleString("en-IN")}`;
   return null;
 }
 
-/** Step trailing; returns the new SL (never lower). */
+/** Step trailing; returns the new SL (never lower). Needs a stop-loss to trail. */
 export function trailSl(t: PTrade, high: number): number {
-  if (!t.trail) return t.sl_price;
+  if (!t.trail || !(t.sl_pts > 0)) return t.sl_price;
   const gain = high - t.entry_price, s = t.sl_pts;
   let sl = t.sl_price;
   if (gain >= s) sl = Math.max(sl, t.entry_price);
@@ -54,14 +53,13 @@ export function trailSl(t: PTrade, high: number): number {
   return r2(sl);
 }
 
-/** One price update for an open trade: new high/SL, and an exit if SL / target / ₹ cap is hit. */
+/** One price update for an open trade: new high/SL, and an exit if the (optional) SL or target is hit. */
 export function practiceTick(t: PTrade, ltp: number, r: PracticeRules = PRACTICE_DEFAULTS) {
   const high = Math.max(t.high_water, ltp);
   const sl = trailSl({ ...t, high_water: high }, high);
   const pnl = (p: number) => Math.round((p - t.entry_price) * t.qty - r.cost);
-  if (ltp <= sl) return { high, sl, exit: { status: sl > t.entry_price ? "TRAIL" : sl === t.entry_price ? "BREAKEVEN" : "SL", price: r2(ltp - r.slippage), pnl: pnl(ltp - r.slippage) } };
-  if (ltp >= t.target_price) return { high, sl, exit: { status: "TARGET", price: r2(ltp - r.slippage), pnl: pnl(ltp - r.slippage) } };
-  if ((ltp - t.entry_price) * t.qty >= r.per_trade_cap) return { high, sl, exit: { status: "CAP", price: r2(ltp - r.slippage), pnl: pnl(ltp - r.slippage) } };
+  if (t.sl_pts > 0 && ltp <= sl) return { high, sl, exit: { status: sl > t.entry_price ? "TRAIL" : sl === t.entry_price ? "BREAKEVEN" : "SL", price: r2(ltp - r.slippage), pnl: pnl(ltp - r.slippage) } };
+  if (t.tgt_pts > 0 && ltp >= t.target_price) return { high, sl, exit: { status: "TARGET", price: r2(ltp - r.slippage), pnl: pnl(ltp - r.slippage) } };
   return { high, sl, exit: null };
 }
 
