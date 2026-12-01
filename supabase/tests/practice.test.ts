@@ -33,7 +33,7 @@ Deno.test("practice tick: SL, target, trailing exit; optional SL / target; no â‚
   eq(practiceTick(T(), 105).exit, null);
 });
 
-Deno.test("watcher: alerts once, lock only when flat", () => {
+Deno.test("backup watcher: alerts once, locks at the loss cap only when flat; target only alerts", () => {
   const day = { date: "2026-11-30", alerts: [] as string[] };
   const cfg = { loss_limit: 3000, target: 1500 };
   let s = guardStep(day, [{ instrument_token: "NSE_FO|1", quantity: 65, pnl: -1600 }], cfg);
@@ -43,5 +43,5 @@ Deno.test("watcher: alerts once, lock only when flat", () => {
   s = guardStep(day, [{ instrument_token: "NSE_FO|1", quantity: 0, pnl: -3100 }], cfg);
   eq([s.alerts, s.lockNow], [[], true]);
   const win = { date: "2026-11-30", alerts: [] as string[] };
-  eq(guardStep(win, [{ instrument_token: "BSE_FO|9", quantity: 0, pnl: 1550 }], cfg).lockNow, true);
+  eq(guardStep(win, [{ instrument_token: "BSE_FO|9", quantity: 0, pnl: 1550 }], cfg).lockNow, false); // target only alerts (no profit cap)
 });

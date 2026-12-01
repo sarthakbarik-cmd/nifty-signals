@@ -4,7 +4,7 @@
 //   Dhan:   read positions · set the day's P&L Exit (loss / profit / kill switch)
 // It only makes OUTGOING HTTPS calls. Identity (random id + secret) is created on first start and stays on this server;
 // the owner pairs it from the dashboard by matching the 6-character code.
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const FN = "https://ukqwwlxerebcnhpqhmkm.supabase.co/functions/v1/trader";
 const STATE_DIR = Deno.env.get("NG_STATE") ?? "/var/lib/nifty-guard";
 const UPSTOX = "https://api.upstox.com";
@@ -49,6 +49,7 @@ async function up(token: string, path: string, init: RequestInit = {}): Promise<
 }
 const isFo = (k: string) => k.startsWith("NSE_FO|") || k.startsWith("BSE_FO|");
 const tick = (p: number) => Math.max(0.05, Math.round(p * 20) / 20);
+let fills: Json[] = [], fillSig = "", fillAt = 0; // today's Upstox fills (for the trade count)
 const lastExit = new Map<string, number>(); // instrument → time of our last exit attempt (avoid stacking orders)
 
 async function upstoxCancelFo(token: string, keys?: Set<string>, keepOwnExits = false) {
@@ -145,7 +146,17 @@ async function main() {
       let upPositions: Json[] = [];
       if (tokens.upstox) {
         try { upPositions = ((await up(tokens.upstox, "/v2/portfolio/short-term-positions")).data ?? []) as Json[];
-          body.upstox_positions = upPositions.map((p) => ({ instrument_token: p.instrument_token, quantity: p.quantity, pnl: p.pnl }));
+          body.upstox_positions = upPositions.map((p) => ({ instrument_token: p.instrument_token, quantity: p.quantity, pnl: p.pnl, unrealised: p.unrealised, realised: p.realised }));
+          // today's fills (read-only), re-read only when positions change or once a minute — the server counts trades from them
+          const sig = upPositions.map((p) => `${p.instrument_token}:${p.quantity}`).sort().join(",");
+          if (sig !== fillSig || Date.now() - fillAt > 60_000) {
+            try {
+              fills = (((await up(tokens.upstox, "/v2/order/trades/get-trades-for-day")).data ?? []) as Json[]).map((f) => ({ instrument_token: f.instrument_token,
+                transaction_type: f.transaction_type, quantity: f.quantity, time: f.exchange_timestamp ?? f.order_timestamp }));
+              fillSig = sig; fillAt = Date.now();
+            } catch (e) { log("fills failed", (e as Error).message); }
+          }
+          body.upstox_fills = fills;
         } catch (e) { body.upstox_error = (e as Error).message; }
       }
       let dhPositions: Json[] = [];

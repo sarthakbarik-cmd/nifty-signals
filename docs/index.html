@@ -205,13 +205,13 @@
 
       <!-- ================= ACCOUNT GUARD ================= -->
       <div id="tab-guard" class="hidden">
-        <div class="pagehead"><h1>Account Guard</h1><p>Daily limits on your real Upstox trading account: −₹3,000 loss · +₹1,500 target.</p></div>
+        <div class="pagehead"><h1>Account Guard</h1><p>Rules on your real Upstox trading account: −₹2,000 daily loss cap · −₹1,000 per-trade stop · max 3 trades a day ·
+          from +₹1,500 the day keeps 70% of its best P&amp;L (no profit cap).</p></div>
         <div class="cols2">
         <section class="card">
-          <div class="card-head"><h2>Daily limit watcher</h2><span id="g-status" class="pill">–</span></div>
-          <p class="hint">Reads your real Upstox P&amp;L every minute (09:15–15:30). At the daily limit it locks NSE &amp; BSE F&amp;O with
-            Upstox's Kill Switch (once you have no open F&amp;O position) and unlocks it automatically the next trading morning.
-            This 1-minute watcher only alerts and locks; exits are done by auto-protect below.</p>
+          <div class="card-head"><h2>Today's discipline</h2><span id="g-status" class="pill">–</span></div>
+          <p class="hint">Today's real Upstox P&amp;L, trade count and profit floor. When a rule hits, F&amp;O is locked with Upstox's Kill Switch
+            once you have no open F&amp;O position, and unlocks automatically the next trading morning.</p>
           <div id="g-kpis" class="kpis"></div>
         </section>
         <section class="card">

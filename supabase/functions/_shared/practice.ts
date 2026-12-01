@@ -1,7 +1,7 @@
 // Practice (paper) trading rules + the real-account discipline watcher. Pure: no I/O.
 // Practice: see PRACTICE_DEFAULTS below (rules removed 1 Dec 2026).
 //  Trailing (optional per trade): at +1×SL → SL to entry; at +1.5×SL → lock +0.5×SL; then trail 1×SL behind the high.
-//  Watcher (real Upstox account, read-only + Kill Switch): alerts at 50% / 80% of the loss limit; at −₹3,000 or +₹1,500
+//  Watcher (backup while the Oracle server is offline; read-only + Kill Switch): alerts at 50% / 80% of the loss cap; at the loss cap
 //            the F&O segments are locked with Upstox's Kill Switch as soon as no F&O position is open. Never places orders.
 
 // 1 Dec 2026 (owner): the Practice Desk is now a plain ₹50,000 paper account with NO discipline rules — no trade count, loss lock,
@@ -65,7 +65,7 @@ export function practiceTick(t: PTrade, ltp: number, r: PracticeRules = PRACTICE
 
 // --------------------------------------------------------------------------- real-account watcher
 export interface GuardCfg { loss_limit: number; target: number }
-export interface GuardDay { date: string; alerts: string[]; trigger?: "LOSS" | "TARGET" | null; locked_by_app?: boolean; locked_at?: string | null; segments?: string[] }
+export interface GuardDay { date: string; alerts: string[]; trigger?: "LOSS" | null; locked_by_app?: boolean; locked_at?: string | null; segments?: string[] }
 
 export interface Position { instrument_token: string; quantity: number; pnl: number }
 export const FO = (p: Position) => p.instrument_token.startsWith("NSE_FO|") || p.instrument_token.startsWith("BSE_FO|");
@@ -79,7 +79,7 @@ export function guardStep(day: GuardDay, positions: Position[], cfg: GuardCfg) {
   if (pnl <= -0.5 * cfg.loss_limit) fire("L50");
   if (pnl <= -0.8 * cfg.loss_limit) fire("L80");
   if (pnl <= -cfg.loss_limit) { fire("LOSS"); day.trigger ??= "LOSS"; }
-  if (pnl >= cfg.target) { fire("TARGET"); day.trigger ??= "TARGET"; }
+  if (pnl >= cfg.target) fire("TARGET"); // no profit cap: the target only alerts (the floor needs the Oracle server's exits)
   const lockNow = Boolean(day.trigger) && !day.locked_by_app && openFo === 0;
   return { pnl, openFo, alerts, lockNow };
 }
@@ -89,8 +89,8 @@ export function guardMessage(kind: string, pnl: number, cfg: GuardCfg, openFo: n
   switch (kind) {
     case "L50": return `⚠️ Real account: today ${rs(pnl)} — half of your ₹${cfg.loss_limit.toLocaleString("en-IN")} daily limit used. Slow down.`;
     case "L80": return `⚠️ Real account: today ${rs(pnl)} of −₹${cfg.loss_limit.toLocaleString("en-IN")}. Last chance to stop.`;
-    case "LOSS": return `🛑 DAILY LOSS LIMIT HIT (${rs(pnl)}). ${openFo ? "Close your open position now — " : ""}F&O will lock for 12 hours ${openFo ? "the moment you are flat" : "now"}.`;
-    case "TARGET": return `🎯 Daily target reached (${rs(pnl)}). ${openFo ? "Close up — " : ""}F&O will lock for 12 hours. Keep practising on the Practice page.`;
+    case "LOSS": return `🛑 DAILY LOSS CAP HIT (${rs(pnl)}). ${openFo ? "Close your open position now — " : ""}F&O will lock for 12 hours ${openFo ? "the moment you are flat" : "now"}.`;
+    case "TARGET": return `🎯 Today ${rs(pnl)}. The guard server is offline, so the profit floor isn't enforced right now — protect this profit yourself.`;
     default: return kind;
   }
 }

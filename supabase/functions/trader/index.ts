@@ -14,7 +14,7 @@ import {
   type GuardDay, guardMessage, guardStep, type Position, PRACTICE_DEFAULTS, practiceAccount, practiceGate, type PracticeRules, practiceTick, type PTrade, UNDERLYINGS,
 } from "../_shared/practice.ts";
 import { sendTelegram } from "../_shared/notify.ts";
-import { type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
+import { countTrades, floorFor, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
@@ -109,7 +109,7 @@ async function state() {
     protect: await protectState() };
 }
 
-async function guardCfg() { const s = (await cfg<Record<string, any>>("settings")) ?? {}; return { loss_limit: Number(s.guard_loss ?? 3000), target: Number(s.guard_target ?? 1500), enabled: s.guard_enabled !== false }; }
+async function guardCfg() { const p = await protectCfg(), s = (await cfg<Record<string, any>>("settings")) ?? {}; return { ...p, enabled: s.guard_enabled !== false }; }
 
 /** Kill Switch for NSE_FO/BSE_FO. action DISABLE = lock, ENABLE = unlock. Only touches segments that need it. */
 async function killSwitch(action: "DISABLE" | "ENABLE", only?: string[]) {
@@ -148,7 +148,8 @@ async function guard() {
     try {
       const k = await killSwitch("ENABLE", lock.segments);
       await db.from("app_config").delete().eq("key", "guard_lock");
-      await telegram(`🔓 F&O unlocked for today${k.changed.length ? ` (${k.changed.join(", ")})` : ""}. Daily limits: −₹3,000 loss / +₹1,500 target.`);
+      const c = await protectCfg(), F = (x: number) => x.toLocaleString("en-IN");
+      await telegram(`🔓 F&O unlocked for today${k.changed.length ? ` (${k.changed.join(", ")})` : ""}. Today's rules: loss cap −₹${F(c.loss_limit)} · per-trade stop −₹${F(c.trade_stop)} · max ${c.max_trades} trades · from +₹${F(c.target)} profit is protected at ${Math.round(c.floor_pct * 100)}% of the day's best.`);
       await log("info", "Kill switch: morning unlock", { changed: k.changed });
       out.unlocked = k.changed;
     } catch (e) { await log("warn", `Morning unlock failed: ${(e as Error).message}`); out.unlock_error = (e as Error).message; }
@@ -167,7 +168,7 @@ async function guard() {
         const k = await killSwitch("DISABLE");
         day.locked_by_app = true; day.locked_at = now.toISOString(); day.segments = k.changed;
         if (k.changed.length) await setCfg("guard_lock", { locked_at: now.toISOString(), segments: k.changed, trigger: day.trigger });
-        await telegram(`🔒 F&O LOCKED (${day.trigger === "LOSS" ? "daily loss limit" : "daily target"}) at ${hhmm} — no new F&O orders for 12 hours. It unlocks automatically tomorrow morning.`);
+        await telegram(`🔒 F&O LOCKED (daily loss cap) at ${hhmm} — no new F&O orders for 12 hours. It unlocks automatically tomorrow morning.`);
         await log("info", "Kill switch: locked", { trigger: day.trigger, pnl: s.pnl, changed: k.changed });
       } catch (e) {
         await telegram(`⚠️ Couldn't lock F&O automatically: ${(e as Error).message.slice(0, 160)}. Please switch on the Kill Switch in the Upstox app.`);
@@ -189,8 +190,9 @@ async function activeExecutor(): Promise<{ id: string; last_seen: string | null 
   return ((data ?? []) as any[]).find((x) => x.paired) ?? null;
 }
 async function protectCfg(): Promise<ProtectCfg> {
-  const s = (await cfg<Record<string, any>>("settings")) ?? {};
-  return { loss_limit: Number(s.guard_loss ?? 3000), target: Number(s.guard_target ?? 1500), floor: Number(s.protect_floor ?? 1000) };
+  const s = (await cfg<Record<string, any>>("settings")) ?? {}, d = PROTECT_DEFAULTS;
+  return { loss_limit: Number(s.guard_loss ?? d.loss_limit), target: Number(s.guard_target ?? d.target), floor: Number(s.protect_floor ?? d.floor),
+    floor_pct: Number(s.guard_floor_pct ?? d.floor_pct), trade_stop: Number(s.guard_trade_stop ?? d.trade_stop), max_trades: Number(s.guard_max_trades ?? d.max_trades) };
 }
 async function protectState() {
   const { data } = await db.rpc("srv_exec_list");
@@ -222,21 +224,25 @@ async function execSync(body: Record<string, any>) {
   if (tok && Array.isArray(body.upstox_positions)) {
     let day = await cfg<UpDay>("protect_up");
     if (!day || day.date !== date) day = upstoxCfgDefault(date);
-    const s = upstoxDecide(day, body.upstox_positions as UpPos[], cfgP);
-    for (const a of s.alerts) await telegram(protectMessage("Upstox", a, s.pnl, cfgP));
+    const positions = body.upstox_positions as UpPos[];
+    // trade count from today's fills, sent by executor ≥ 1.2.0 (older versions: the max-trades rule waits for the update)
+    const fills = Array.isArray(body.upstox_fills) ? body.upstox_fills as { instrument_token: string; transaction_type: string; quantity: number; time?: string }[] : null;
+    const s = upstoxDecide(day, positions, cfgP, fills ? countTrades(fills) : undefined);
+    for (const a of s.alerts) await telegram(protectMessage("Upstox", a, s.pnl, cfgP, day.peak ?? 0));
     out.actions.upstox = s.actions;
     if (s.lockNow) {
       try {
         const k = await killSwitch("DISABLE");
         day.mode = "LOCKED";
-        await setCfg("guard_lock", { locked_at: now.toISOString(), segments: k.changed.length ? k.changed : ["NSE_FO", "BSE_FO"], trigger: day.alerts.includes("LOSS") ? "LOSS" : "TARGET" });
+        await setCfg("guard_lock", { locked_at: now.toISOString(), segments: k.changed.length ? k.changed : ["NSE_FO", "BSE_FO"], trigger: day.alerts.includes("LOSS") ? "LOSS" : day.alerts.includes("FLOOR") ? "FLOOR" : "MAX_TRADES" });
         await telegram(`🔒 Upstox F&O LOCKED at ${hhmm} — no new F&O orders for 12 hours. Unlocks automatically next trading morning.`);
         await log("info", "Kill switch: locked by executor flow", { pnl: s.pnl, changed: k.changed });
       } catch (e) { await log("error", `Kill switch lock failed: ${(e as Error).message}`); }
     }
     day.at = hhmm;
     await setCfg("protect_up", day);
-    await setCfg("guard_day", { date, alerts: day.alerts, pnl: s.pnl, at: hhmm, locked_by_app: day.mode === "LOCKED", open_fo: s.openFo, mode: day.mode });
+    await setCfg("guard_day", { date, alerts: day.alerts, pnl: s.pnl, at: hhmm, locked_by_app: day.mode === "LOCKED", open_fo: s.openFo, mode: day.mode,
+      peak: day.peak ?? 0, floor: day.mode === "TARGET_PROTECT" ? floorFor(day.peak ?? 0, cfgP) : null, trades: day.trades ?? 0 });
   } else if (body.upstox_error) await logThrottled("warn", `executor upstox: ${String(body.upstox_error).slice(0, 200)}`);
   return out;
 }

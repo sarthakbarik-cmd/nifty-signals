@@ -826,18 +826,23 @@ function renderPracticeState(st) {
     b.disabled = true;
     try { renderPracticeState(await trader("close", { id: +b.dataset.id })); } catch (e) { $("p-msg").textContent = e.message; }
   }));
-  const g = st.guard ?? {}, day = g.day && g.day.date === st.date ? g.day : null, lim = g.limits ?? { loss_limit: 3000, target: 1500 };
+  const g = st.guard ?? {}, day = g.day && g.day.date === st.date ? g.day : null, lim = { ...GUARD_DEFAULTS, ...(g.limits ?? {}) };
   const locked = Boolean(g.lock) || day?.locked_by_app;
   $("g-status").className = `pill ${locked ? "err" : "ok"}`;
   $("g-status").textContent = locked ? "🔒 F&O locked" : "🟢 watching";
   $("g-kpis").innerHTML = [
     kpi("Real P&L today", day ? rs(day.pnl ?? 0) : "–", (day?.pnl ?? 0) >= 0 ? "up" : "down"),
-    kpi("Loss limit", `−₹${num(lim.loss_limit, 0)}`), kpi("Target", `+₹${num(lim.target, 0)}`),
+    kpi("Trades today", `${day?.trades ?? 0} / ${lim.max_trades}`),
+    kpi("Best today", day ? rs(day.peak ?? 0) : "–", (day?.peak ?? 0) > 0 ? "up" : ""),
+    kpi("Profit floor", day?.floor != null ? `+₹${num(day.floor, 0)}` : `from +₹${num(lim.target, 0)}`),
     kpi("Last check", day?.at ?? "–"),
     kpi("Lock", g.lock ? `since ${fmtTime(g.lock.locked_at)} · unlocks next trading morning` : "none"),
   ].join("");
   if (st.protect) renderProtect(st);
 }
+
+// Real-account rules (server sends the live values; these are only fallbacks for display)
+const GUARD_DEFAULTS = { loss_limit: 2000, target: 1500, floor_pct: 0.7, trade_stop: 1000, max_trades: 3 };
 
 // ---------- Level 2 auto-protect (Oracle executor pairing; Upstox only)
 function renderProtect(st) {
@@ -859,7 +864,7 @@ function renderProtect(st) {
   }));
   const today = st.date;
   const u = pr.up && pr.up.date === today ? pr.up : null;
-  const modeTxt = { NORMAL: "🟢 normal", TARGET_PROTECT: "🎯 target hit · protecting +₹1,000", LOSS_EXIT: "🛑 loss limit · exiting", FLOOR_EXIT: "🔐 floor · exiting", LOCKED: "🔒 locked" };
+  const modeTxt = { NORMAL: "🟢 normal", TARGET_PROTECT: `🎯 protecting ${Math.round((st.guard?.limits?.floor_pct ?? 0.7) * 100)}% of today's best`, LOSS_EXIT: "🛑 loss cap · exiting", FLOOR_EXIT: "🔐 floor · exiting", LOCKED: "🔒 locked" };
   $("x-up").innerHTML = [
     kpi("Mode", u ? modeTxt[u.mode] ?? esc(u.mode) : "–"), kpi("Upstox P&L", u ? rs(u.pnl ?? 0) : "–", (u?.pnl ?? 0) >= 0 ? "up" : "down"),
     kpi("Last check", u?.at ?? "–"),
@@ -888,10 +893,10 @@ async function loadOverview() {
   let gs = null;
   try { gs = await trader("state"); } catch (e) { console.error(e); }
   if (gs) {
-    const g = gs.guard ?? {}, lim = g.limits ?? { loss_limit: 3000, target: 1500 };
+    const g = gs.guard ?? {}, lim = { ...GUARD_DEFAULTS, ...(g.limits ?? {}) };
     const day = g.day && g.day.date === gs.date ? g.day : null, pnl = day?.pnl ?? 0;
     tiles[2] = tile("Today · real account", day ? rupee(pnl) : "₹0",
-      `Limit −₹${num(lim.loss_limit, 0)} · ${pnl < 0 ? Math.min(100, Math.round((-pnl / lim.loss_limit) * 100)) : 0}% used`, pnl >= 0 ? "up" : "down");
+      `${day?.trades ?? 0}/${lim.max_trades} trades · cap −₹${num(lim.loss_limit, 0)} · ${pnl < 0 ? Math.min(100, Math.round((-pnl / lim.loss_limit) * 100)) : 0}% used`, pnl >= 0 ? "up" : "down");
     tiles[3] = tile("Practice desk", rupee(gs.realised ?? 0), `${gs.trades.length} trade${gs.trades.length === 1 ? "" : "s"} today · balance ₹${num(gs.account?.balance ?? 0, 0)}`, (gs.realised ?? 0) >= 0 ? "up" : "down");
     const pr = gs.protect ?? {}, up = pr.up && pr.up.date === gs.date ? pr.up : null;
     const ex = (pr.executors ?? []).find((e) => e.paired);
@@ -901,7 +906,8 @@ async function loadOverview() {
     const ago = ex?.last_seen ? Math.round((Date.now() - Date.parse(ex.last_seen)) / 1000) : null;
     $("ov-guard").innerHTML = [
       ["Upstox", mode],
-      ["Daily limits", `−₹${num(lim.loss_limit, 0)} / +₹${num(lim.target, 0)}`],
+      ["Today's rules", `cap −₹${num(lim.loss_limit, 0)} · −₹${num(lim.trade_stop, 0)}/trade · max ${lim.max_trades} trades`],
+      ["Profit floor", day?.floor != null ? `<span class="up">+₹${num(day.floor, 0)}</span> (best +₹${num(day.peak ?? 0, 0)})` : `starts at +₹${num(lim.target, 0)}`],
       ["Guard server", !ex ? `<span class="warn">not paired</span>` : ago == null ? "paired" : ago < 120 ? `checked ${ago}s ago` : ago < 5400 ? `checked ${Math.round(ago / 60)} min ago` : `last seen ${esc(fmtTime(ex.last_seen))}`],
     ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
   } else $("ov-guard").innerHTML = `<tr><td class="hint">Guard status unavailable right now.</td></tr>`;
