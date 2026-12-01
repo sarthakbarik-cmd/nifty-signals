@@ -155,3 +155,9 @@ Deno.serve(async (req) => {
     return json({ error: (e as Error).message }, 500);
   }
 });
+
+// Result (real expired-option prices, Dec 2025 – Jul 2026, 165 nights, 1 lot CE + 1 lot PE at ~₹5, ₹100 + slippage per night).
+// Stopped there at the owner's request (Aug–Nov not run):
+//   Total −₹21,718 · 22 / 165 winning nights (13%) · avg win +₹1,824 · avg loss −₹433 · max drawdown −₹31,250.
+//   By month: Dec −4,724 · Jan −3,995 · Feb +11,035 · Mar −354 · Apr −7,813 · May −5,991 · Jun −4,904 · Jul −4,972.
+//   Best night 2 Feb 2026 +₹18,142 (690-pt gap up); without it −₹39,860. Only big overnight gaps (≈ 430+ pts) paid. Not adopted.
