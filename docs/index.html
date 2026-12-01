@@ -38,7 +38,7 @@
       <div class="brand"><div class="logo">N</div><div><b>Nifty Desk</b><small>Signals · Practice · Guard</small></div></div>
       <nav class="tabs" role="tablist">
         <button role="tab" data-tab="today" title="Overview" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5"/></svg>Overview</button>
-        <button role="tab" data-tab="signals" title="Setups" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Setups</button>
+        <button role="tab" data-tab="signals" title="Signals" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Signals</button>
         <button role="tab" data-tab="results" title="Performance" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M5 20V11M11 20V5M17 20v-7M3 20h18"/></svg>Performance</button>
         <button role="tab" data-tab="practice" title="Practice Desk" aria-selected="false"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/></svg>Practice Desk</button>
         <button role="tab" data-tab="guard" title="Account Guard" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 3.5v5c0 4.6-3.2 7.9-7.5 9-4.3-1.1-7.5-4.4-7.5-9v-5z"/></svg>Account Guard</button>
@@ -74,10 +74,10 @@
 
           <div class="ov-col">
             <div id="ov-tiles" class="tiles">
-              <div class="tile"><span>Trend Rider · paper P&amp;L</span><b>–</b><small>&nbsp;</small></div>
-              <div class="tile"><span>Win rate</span><b>–</b><small>&nbsp;</small></div>
-              <div class="tile"><span>Today · real account</span><b>–</b><small>&nbsp;</small></div>
-              <div class="tile"><span>Practice desk</span><b>–</b><small>&nbsp;</small></div>
+              <div class="tile"><span>Real account · today</span><b>–</b><small>&nbsp;</small></div>
+              <div class="tile"><span>Practice Desk · today</span><b>–</b><small>&nbsp;</small></div>
+              <div class="tile"><span>Paper · Trend Rider · month</span><b>–</b><small>&nbsp;</small></div>
+              <div class="tile"><span>Signals · today</span><b>–</b><small>&nbsp;</small></div>
             </div>
             <section class="card">
               <h2>Broker connection</h2>
@@ -115,15 +115,29 @@
         </section>
       </div>
 
-      <!-- ================= SETUPS ================= -->
+      <!-- ================= SIGNALS ================= -->
       <div id="tab-signals" class="hidden">
-        <div class="pagehead"><h1>Setups</h1><p>Every Trend Rider setup the scanner found — paper signals only, the app never places orders.</p></div>
+        <div class="pagehead"><h1>Signals</h1><p>Signal Desk alerts — Nifty 15-min setups with the 09:20 bias, 10:00–13:45. Paper only: the app never places orders.</p></div>
+        <section class="card">
+          <div class="card-head"><h2>Today</h2><div class="row tight"><span id="sd-live" class="sub-label"></span><button id="btn-sd-refresh">Refresh</button></div></div>
+          <div id="sd-today"><p class="hint">Loading…</p></div>
+          <p class="hint">Live status follows the Nifty feed: +30 points before −20 from the signal candle's close, else 15:15. The final result is recorded at 15:33.</p>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>This month</h2></div>
+          <div id="sd-month" class="kpis"></div>
+          <div id="sd-kinds" class="hint"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>History</h2><select id="sd-filter" aria-label="Filter by setup"><option value="">All setups</option></select></div>
+          <div id="sd-history"></div>
+        </section>
         <section class="card">
           <div class="card-head">
-            <h2>All setups</h2>
+            <h2>Trend Rider setups</h2>
             <button id="btn-sig-refresh">Refresh</button>
           </div>
-          <p class="hint">PENDING = waiting for the trigger during the next 15-min candle; SKIPPED = a setup formed but a rule blocked it (reason shown).</p>
+          <p class="hint">Paper strategy. PENDING = waiting for the trigger during the next 15-min candle; SKIPPED = a rule blocked it (reason shown).</p>
           <div id="signals"></div>
         </section>
       </div>

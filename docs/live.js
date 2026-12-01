@@ -264,8 +264,9 @@ export class LiveChart {
   }
   // keep nearby levels inside the visible price range (far ones stay off-screen)
   autoscale(info) {
-    if (!info?.priceRange || !this.levels.length) return info;
+    if (!info?.priceRange || !(this.levels.length || this.guidePrices?.length)) return info;
     let { minValue: lo, maxValue: hi } = info.priceRange; const span = Math.max(hi - lo, 40);
+    for (const g of this.guidePrices ?? []) { lo = Math.min(lo, g); hi = Math.max(hi, g); } // a practised alert's +30 / −20 always in view
     for (const l of this.levels) if (l.price >= lo - 0.5 * span && l.price <= hi + 0.5 * span) { lo = Math.min(lo, l.price); hi = Math.max(hi, l.price); }
     return { ...info, priceRange: { minValue: lo, maxValue: hi } };
   }
@@ -343,6 +344,17 @@ export class LiveChart {
     add(trade.entry, "Entry", css("--muted"), L.LineStyle.Dotted);
     add(trade.sl, trade.trailing ? "Trailing SL" : "SL", css("--down"));
     add(trade.target, "Target", css("--up"));
+  }
+  /** guide: {entry, target, stop, label} or null — a Signal Desk alert's levels (temporary, from "Practise this") */
+  drawGuide(g) {
+    (this.guideLines ?? []).forEach((l) => this.candles.removePriceLine(l)); this.guideLines = [];
+    this.guidePrices = g ? [g.entry, g.target, g.stop].filter((x) => x != null) : [];
+    if (!g) return;
+    const L = window.LightweightCharts;
+    const add = (price, title, color) => price != null && this.guideLines.push(this.candles.createPriceLine({ price, title, color, lineWidth: 1, lineStyle: L.LineStyle.Dashed, axisLabelVisible: true }));
+    add(g.entry, g.label ?? "Signal", css("--accent"));
+    add(g.target, "+30", css("--up"));
+    add(g.stop, "−20", css("--down"));
   }
   destroy() { this.chart.remove(); }
 }

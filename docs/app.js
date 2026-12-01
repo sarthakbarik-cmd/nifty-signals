@@ -64,7 +64,7 @@ function showTab(name) {
   if (name === "guard") guardOpen();
   if (name === "today") loadOverview();
   if (name === "data") { loadDay($("day").value); loadLogs(); }
-  if (name === "signals") loadSignals();
+  if (name === "signals") { sdOpen(); loadSignals(); } else sdStop();
   if (name === "results") loadResults();
 }
 
@@ -312,7 +312,7 @@ const FEED_TEXT = { live: ["Live", "ok"], connecting: ["Connecting…", "warn"],
 feed.onStatus((st) => document.querySelectorAll(".feed-status").forEach((el) => {
   const [t, c] = FEED_TEXT[st] ?? [st, ""]; el.textContent = t; el.className = `pill feed-status ${c} ${st === "live" ? "live" : ""}`;
 }));
-feed.onTick((t) => { if (OV.chart && t.key === NIFTY_KEY) OV.chart.tick(t); if (PC.chart && t.key === PC.key) PC.chart.tick(t); ladderTick(t); });
+feed.onTick((t) => { if (OV.chart && t.key === NIFTY_KEY) OV.chart.tick(t); if (PC.chart && t.key === PC.key) PC.chart.tick(t); ladderTick(t); sdTick(t); });
 function segInit(id, attr, value, onPick) {
   const el = $(id);
   const mark = (v) => el.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset[attr] === String(v)));
@@ -323,21 +323,12 @@ segInit("ov-tf", "tf", OV.tf, (v) => { OV.tf = +v; store.set("ov-tf", v); OV.cha
 $("ov-ema").classList.toggle("on", OV.ema); $("ov-ema").setAttribute("aria-pressed", String(OV.ema));
 $("ov-ema").onclick = () => { OV.ema = !OV.ema; store.set("ov-ema", OV.ema ? "1" : "0"); $("ov-ema").classList.toggle("on", OV.ema); $("ov-ema").setAttribute("aria-pressed", String(OV.ema)); OV.chart?.setEma(OV.ema); };
 
-const signalMarkers = (list) => list.flatMap((x) => [
-  x.triggered_at && { time: x.triggered_at, text: `Trend Rider ${x.side}`, kind: x.side === "PE" ? "sell" : "buy" },
-  x.closed_at && { time: x.closed_at, text: x.status === "TARGET" ? "Target" : x.status === "SL" ? "SL" : "Exit", kind: (x.pnl_rs ?? 0) >= 0 ? "win" : "loss" },
-].filter(Boolean));
-
 async function liveOverview(lv) {
   const r = await trader("chart", { key: NIFTY_KEY, days: 2 });
   if (!r.candles?.length) throw new Error("no candles from Upstox");
   if (!OV.chart) { $("lv-chart").innerHTML = ""; $("lv-chart").classList.add("live"); OV.chart = new LiveChart($("lv-chart"), { tf: OV.tf, ema: OV.ema }); }
   OV.chart.setCandles(r.candles);
   OV.chart.setLevels(levelRows(lv).map(([, v, kind, label]) => ({ price: v, title: label, kind })), { lo: Math.min(lv.BC, lv.TC), hi: Math.max(lv.BC, lv.TC) });
-  const dates = [...new Set(r.candles.map((c) => c.t.slice(0, 10)))];
-  try {
-    OV.chart.setMarkers(signalMarkers(await rows(sb.from("signals").select("side,status,triggered_at,closed_at,pnl_rs").in("date", dates).not("triggered_at", "is", null))));
-  } catch (e) { console.warn(e); }
   feed.subscribe([NIFTY_KEY], "full");
   $("chart-title").textContent = `Nifty 50 · levels for ${fmtDay(lv.date)}`;
   $("lv-legend").innerHTML = `
@@ -345,8 +336,7 @@ async function liveOverview(lv) {
     <span><span class="swatch" style="background:var(--up)"></span>Support</span>
     <span><span class="swatch" style="background:color-mix(in srgb,var(--accent) 25%,transparent)"></span>CPR band</span>
     <span><span class="swatch" style="background:var(--faint)"></span>Previous day (dashed)</span>
-    ${OV.ema ? `<span><span class="swatch" style="background:#f59e0b"></span>EMA 20</span><span><span class="swatch" style="background:var(--accent)"></span>EMA 50</span>` : ""}
-    <span>▲▼ Trend Rider entries · ● exits</span>`;
+    ${OV.ema ? `<span><span class="swatch" style="background:#f59e0b"></span>EMA 20</span><span><span class="swatch" style="background:var(--accent)"></span>EMA 50</span>` : ""}`;
 }
 
 async function loadLevelChart(lv) {
@@ -594,6 +584,141 @@ async function loadSignals() {
 }
 $("btn-sig-refresh").onclick = loadSignals;
 
+// =====================================================================
+// SIGNAL DESK (step 3b): today's alerts with live status, the month, history, "Practise this"
+// =====================================================================
+const SDK = { target: 30, stop: 20, exit: "15:15" }; // same as SIG in supabase/functions/_shared/signals.ts
+const SD_DONE = ["HIT", "MISS", "TIME"];
+const SD = { today: [], c1: new Map(), opt: new Map(), date: null, timer: null, paint: false, open: false, all: [] };
+const sdArrow = (d) => (d === "LONG" ? "↑" : "↓");
+const sdLabel = (a) => `${a.setup === "PDHL" ? a.level : `★${a.kind}`}${sdArrow(a.dir)}`;
+const sdPts = (p) => `${p > 0 ? "+" : p < 0 ? "−" : ""}${Math.round(Math.abs(p ?? 0))} pts`;
+/** Result of an alert: final from the database after 15:33, else worked out live from today's Nifty 1-min candles (same rule as trackIndex). */
+function sdTrack(a) {
+  if (SD_DONE.includes(a.status)) return { status: a.status, pts: a.pts ?? 0, at: a.exit_time, final: true };
+  if (a.date !== SD.date || !SD.c1.size) return { status: a.date === istToday() && istHm() < SDK.exit ? "RUNNING" : "OPEN", pts: null };
+  const sg = a.dir === "LONG" ? 1 : -1, tp = a.close + sg * SDK.target, sl = a.close - sg * SDK.stop;
+  let last = null;
+  for (const m of [...SD.c1.keys()].sort()) {
+    if (m < a.time) continue;
+    if (m >= SDK.exit) break;
+    const k = SD.c1.get(m); last = k;
+    if (sg > 0 ? k.l <= sl : k.h >= sl) return { status: "MISS", pts: -SDK.stop, at: m };
+    if (sg > 0 ? k.h >= tp : k.l <= tp) return { status: "HIT", pts: SDK.target, at: m };
+  }
+  const pts = last ? Math.round(sg * (last.c - a.close) * 100) / 100 : 0;
+  return a.date === istToday() && istHm() < SDK.exit ? { status: "RUNNING", pts } : { status: "TIME", pts, at: SDK.exit };
+}
+const sdTone = { HIT: "ok", MISS: "err", TIME: "", RUNNING: "warn", OPEN: "" };
+function sdCard(a) {
+  const r = sdTrack(a), up = a.dir === "LONG", F = (x) => num(x, 0);
+  const why = a.setup === "PDHL" ? `close ${F(a.close)} ${up ? "above" : "below"} ${esc(a.level)} ${F(a.level_price)}` : `at ${esc(a.level)} ${F(a.level_price)} · close ${F(a.close)}`;
+  const ltp = SD.opt.get(a.option_key);
+  const opt = a.opt_pnl != null ? a.opt_pnl : r.status === "RUNNING" && ltp && a.option_ltp && a.lot_size ? Math.round((ltp - a.option_ltp) * a.lot_size - 60) : null;
+  const pos = Math.max(0, Math.min(100, (((r.pts ?? 0) + SDK.stop) / (SDK.target + SDK.stop)) * 100));
+  const canPractise = r.status === "RUNNING" && a.option_key;
+  return `<div class="sd-card ${up ? "long" : "short"}">
+    <div class="h"><b>${esc(a.kind)} ${sdArrow(a.dir)}</b><span class="pill ${sdTone[r.status] ?? ""}">${r.status === "RUNNING" ? "running" : esc(r.status)}${r.final || r.status === "OPEN" ? "" : r.status !== "RUNNING" ? " · live" : ""}</span></div>
+    <div class="d">${esc(a.time)} candle · ${why} · bias ${esc(a.morning ?? "–")} · ${a.practice_only ? "🔒 practice only" : a.sent ? "sent" : "not sent (5/day limit)"}</div>
+    ${a.strike ? `<div class="d">NIFTY ${F(a.strike)} ${esc(a.option_type)} at ₹${num(a.option_ltp)}${a.lot_size ? ` · lot ${a.lot_size}` : ""}${ltp && r.status === "RUNNING" ? ` · now ₹${num(ltp)}` : ""}</div>` : ""}
+    <div class="st ${r.pts > 0 ? "up" : r.pts < 0 ? "down" : ""}">${r.pts == null ? (r.status === "RUNNING" ? "running · live status loads with the Nifty feed" : "result after 15:33") : r.status === "RUNNING" ? `${sdPts(r.pts)} · target +${SDK.target} / stop −${SDK.stop}` : `${sdPts(r.pts)}${r.at ? ` at ${esc(r.at)}` : ""}`}${opt != null ? ` · option ${rs(opt)}` : ""}</div>
+    ${r.status === "RUNNING" && r.pts != null ? `<div class="sd-bar" title="−${SDK.stop} … +${SDK.target} points"><i style="left:${pos}%"></i></div>` : ""}
+    ${canPractise ? `<button class="sd-practise" data-id="${a.id}">Practise this</button>` : ""}
+  </div>`;
+}
+function sdPaint() {
+  $("sd-today").innerHTML = SD.today.length ? `<div class="sd-cards">${SD.today.slice().reverse().map(sdCard).join("")}</div>`
+    : `<p class="hint">No alert yet today. The desk checks after every 15-min candle; alerts come from candles closing 10:00–13:45, only with the 09:20 bias.</p>`;
+  document.querySelectorAll(".sd-practise").forEach((b) => (b.onclick = () => practiseAlert(SD.today.find((a) => a.id === +b.dataset.id))));
+  $("sd-live").textContent = SD.today.some((a) => sdTrack(a).status === "RUNNING") ? `live · ${istHm()}` : "";
+}
+function sdTick(t) {
+  if (!SD.open || SD.date !== istToday()) return;
+  if (t.key === NIFTY_KEY) {
+    const m = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(t.ltt));
+    const k = SD.c1.get(m);
+    SD.c1.set(m, k ? { h: Math.max(k.h, t.ltp), l: Math.min(k.l, t.ltp), c: t.ltp } : { h: t.ltp, l: t.ltp, c: t.ltp });
+  } else if (SD.today.some((a) => a.option_key === t.key)) SD.opt.set(t.key, t.ltp);
+  else return;
+  if (!SD.paint) { SD.paint = true; setTimeout(() => { SD.paint = false; if (SD.open) sdPaint(); }, 1000); }
+}
+async function sdToday() {
+  const today = istToday();
+  SD.today = await rows(sb.from("signal_alerts").select("*").eq("date", today).order("time"));
+  const open = SD.today.filter((a) => !SD_DONE.includes(a.status));
+  if (open.length && (SD.date !== today || !SD.c1.size)) {
+    try {
+      const r = await trader("chart", { key: NIFTY_KEY, days: 1 });
+      SD.c1 = new Map((r.candles ?? []).filter((c) => c.t.slice(0, 10) === today).map((c) => [c.t.slice(11, 16), { h: c.h, l: c.l, c: c.c }]));
+    } catch (e) { console.warn(e); }
+  }
+  SD.date = today;
+  if (open.length && marketOpen()) feed.subscribe([NIFTY_KEY], "full"), feed.subscribe(open.map((a) => a.option_key).filter(Boolean), "ltpc");
+  sdPaint();
+}
+async function sdOpen() {
+  SD.open = true;
+  try { await sdToday(); } catch (e) { $("sd-today").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+  sdMonth();
+  sdStop(true);
+  SD.timer = setInterval(() => { if (!document.hidden && marketOpen()) sdToday().catch(console.warn); }, 60_000); // new alerts come at most every 15 min
+}
+function sdStop(keepOpen = false) { if (SD.timer) clearInterval(SD.timer); SD.timer = null; if (!keepOpen) SD.open = false; }
+async function sdMonth() {
+  try {
+    const today = istToday(), m0 = today.slice(0, 8) + "01";
+    const all = await rows(sb.from("signal_alerts").select("*").gte("date", shiftDate(today, -120)).order("date", { ascending: false }).order("time", { ascending: false }).limit(300));
+    SD.all = all;
+    const mon = all.filter((a) => a.date >= m0), done = mon.filter((a) => SD_DONE.includes(a.status)), hit = done.filter((a) => a.status === "HIT").length;
+    const pts = done.reduce((x, a) => x + (a.pts ?? 0), 0), opt = done.reduce((x, a) => x + (a.opt_pnl ?? 0), 0);
+    const kpi = (l, v, c = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b></div>`;
+    $("sd-month").innerHTML = [kpi("Alerts", `${mon.length}`), kpi("Hit rate", done.length ? `${Math.round((hit / done.length) * 100)}%` : "–", done.length && hit / done.length >= 0.4 ? "up" : ""),
+      kpi("Points", done.length ? sdPts(pts) : "–", pts >= 0 ? "up" : "down"), kpi("Option (1 lot)", done.length ? rs(opt) : "–", opt >= 0 ? "up" : "down"),
+      kpi("Sent · practice only", `${mon.filter((a) => a.sent).length} · ${mon.filter((a) => a.practice_only).length}`)].join("");
+    const by = new Map();
+    for (const a of done) { const k = by.get(a.kind) ?? { n: 0, hit: 0 }; k.n++; if (a.status === "HIT") k.hit++; by.set(a.kind, k); }
+    $("sd-kinds").textContent = by.size ? `By setup: ${[...by].map(([k, v]) => `${k} ${v.hit}/${v.n}`).join(" · ")} · break-even ≈ 40% hit` : "Break-even is about 40% hit (+30 / −20 points).";
+    const kinds = [...new Set(all.map((a) => a.kind))].sort(), cur = $("sd-filter").value;
+    $("sd-filter").innerHTML = `<option value="">All setups</option>${kinds.map((k) => `<option ${k === cur ? "selected" : ""}>${esc(k)}</option>`).join("")}`;
+    sdHistory();
+  } catch (e) { $("sd-month").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+function sdHistory() {
+  const f = $("sd-filter").value, list = SD.all.filter((a) => a.date < istToday() && (!f || a.kind === f)).slice(0, 80);
+  $("sd-history").innerHTML = list.length ? `<div class="table-wrap"><table class="signals">
+    <tr><th>Date · candle</th><th>Setup</th><th>Level</th><th>Result</th><th>Points</th><th>Option</th></tr>
+    ${list.map((a) => `<tr><td>${esc(fmtDay(a.date))}<br><span class="hint">${esc(a.time)}${a.practice_only ? " · practice" : ""}</span></td>
+      <td>${esc(a.kind)} ${sdArrow(a.dir)}</td><td>${esc(a.level ?? "")} ${num(a.level_price, 0)}</td>
+      <td><span class="pill ${sdTone[a.status] ?? ""}">${esc(a.status)}</span>${a.exit_time ? `<br><span class="hint">${esc(a.exit_time)}</span>` : ""}</td>
+      <td class="${(a.pts ?? 0) >= 0 ? "up" : "down"}">${a.pts != null ? sdPts(a.pts) : "–"}</td>
+      <td class="${(a.opt_pnl ?? 0) >= 0 ? "up" : "down"}">${a.opt_pnl != null ? rs(a.opt_pnl) : "–"}</td></tr>`).join("")}
+  </table></div>` : `<p class="hint">No earlier alerts${f ? " for this setup" : ""} yet — the Signal Desk went live on 2 Dec 2026.</p>`;
+}
+$("sd-filter").onchange = sdHistory;
+$("btn-sd-refresh").onclick = () => { sdToday().catch((e) => ($("sd-today").innerHTML = `<p class="error">${esc(e.message)}</p>`)); sdMonth(); };
+
+/** "Practise this": open the Practice Desk on NIFTY with the alert's option chosen. You still press Buy yourself (paper only). */
+function practiseAlert(a) {
+  if (!a) return;
+  P.guide = a; P.pendingAlert = a;
+  showTab("practice");
+}
+async function applyAlert() {
+  const a = P.pendingAlert; P.pendingAlert = null;
+  if (P.u !== "NIFTY") { P.u = "NIFTY"; $("p-u").value = "NIFTY"; await loadExpiries(); }
+  try {
+    const exp = (await config("instruments"))?.trade_expiry;
+    if (exp && [...$("p-exp").options].some((o) => o.value === exp)) { P.expiry = exp; $("p-exp").value = exp; }
+  } catch (e) { console.warn(e); }
+  if (a.option_key) {
+    P.sel = { key: a.option_key, strike: a.strike, side: a.option_type, ltp: SD.opt.get(a.option_key) ?? a.option_ltp };
+    feed.subscribe([a.option_key], "ltpc");
+  }
+  renderTicket();
+  $("p-msg").textContent = `📡 ${a.kind} ${sdArrow(a.dir)} · ${a.time} candle — NIFTY ${num(a.strike, 0)} ${a.option_type} chosen (alert price ₹${num(a.option_ltp)}). Set lots, SL and target if you want, then press Buy. Paper only.`;
+  PC.key = null; // redraw the chart with the alert's lines
+}
+
 // ---------- results (Phase 4)
 const rupee = (x) => `${x < 0 ? "−" : "+"}₹${Math.round(Math.abs(x)).toLocaleString("en-IN")}`;
 const CLOSED = ["TARGET", "SL", "TIME_EXIT"];
@@ -704,8 +829,15 @@ function pcTrades() {
   const mine = P.trades.filter((t) => t.instrument_key === PC.key);
   const open = mine.find((t) => t.status === "OPEN");
   PC.chart.drawTrade(open ? { entry: open.entry_price, sl: open.sl_price, target: open.target_price, trailing: open.trail && open.sl_price !== open.entry_price - open.sl_pts } : null);
-  PC.chart.setMarkers(mine.flatMap((t) => [{ time: t.entry_at, text: "Buy", kind: "buy" },
-    t.exit_at && { time: t.exit_at, text: t.status, kind: (t.pnl_rs ?? 0) >= 0 ? "win" : "loss" }].filter(Boolean)));
+  // Signal Desk alerts (today) on the Nifty index chart, or on the chart of the option an alert suggested
+  const sig = (P.sig ?? []).filter((a) => PC.key === NIFTY_KEY || (a.option_key && a.option_key === PC.key));
+  PC.chart.setMarkers([...mine.flatMap((t) => [{ time: t.entry_at, text: "Buy", kind: "buy" },
+    t.exit_at && { time: t.exit_at, text: t.status, kind: (t.pnl_rs ?? 0) >= 0 ? "win" : "loss" }].filter(Boolean)),
+    ...sig.flatMap((a) => { const r = sdTrack(a); return [{ time: `${a.date}T${a.time}`, text: sdLabel(a), kind: a.dir === "LONG" ? "buy" : "sell" },
+      r.at && { time: `${a.date}T${r.at}`, text: r.status, kind: r.status === "HIT" ? "win" : r.status === "MISS" ? "loss" : "exit" }].filter(Boolean); })]);
+  const g = P.guide && P.guide.date === istToday() ? P.guide : null, sg = g?.dir === "LONG" ? 1 : -1;
+  PC.chart.drawGuide(!g ? null : PC.key === NIFTY_KEY ? { entry: g.close, target: g.close + sg * SDK.target, stop: g.close - sg * SDK.stop, label: sdLabel(g) }
+    : g.option_key === PC.key && g.option_ltp ? { entry: g.option_ltp, label: "Alert price" } : null);
 }
 let ladderPaint = false;
 function ladderTick(t) {
@@ -726,6 +858,8 @@ async function practiceOpen() {
       $("p-u").innerHTML = Object.keys(P.unders).map((k) => `<option ${k === P.u ? "selected" : ""}>${k}</option>`).join("");
       await loadExpiries();
     }
+    try { P.sig = await rows(sb.from("signal_alerts").select("*").eq("date", istToday()).order("time")); } catch (e) { console.warn(e); }
+    if (P.pendingAlert) await applyAlert();
     await practiceRefresh();
   } catch (e) { $("p-msg").textContent = e.message; }
   pcLoad();
@@ -767,11 +901,11 @@ async function practiceRefresh() {
       if (b.dataset.k) keys.set(b.dataset.k, [...(keys.get(b.dataset.k) ?? []), b]);
       b.onclick = () => { P.sel = { key: b.dataset.k, strike: +b.dataset.s, side: b.dataset.t, ltp: +b.dataset.l }; renderTicket(); if (PC.src === "opt") pcLoad(); };
     });
-    const gone = [...P.ladder.keys()].filter((k) => !keys.has(k) && k !== PC.key);
+    const gone = [...P.ladder.keys()].filter((k) => !keys.has(k) && k !== PC.key && k !== P.sel?.key);
     if (gone.length) feed.unsubscribe(gone);
     P.ladder = keys;
-    feed.subscribe([...keys.keys(), P.unders[P.u].key], "ltpc");
-    if (P.sel) { const row = r.rows.find((x) => x.strike === P.sel.strike); if (row) P.sel.ltp = (P.sel.side === "CE" ? row.ce : row.pe).ltp; renderTicket(); }
+    feed.subscribe([...keys.keys(), P.unders[P.u].key, ...(P.sel ? [P.sel.key] : [])], "ltpc");
+    if (P.sel) { const row = r.rows.find((x) => x.ce.key === P.sel.key || x.pe.key === P.sel.key); if (row) P.sel.ltp = (P.sel.side === "CE" ? row.ce : row.pe).ltp; renderTicket(); }
     renderPracticeState(r.state);
   } catch (e) { $("p-msg").textContent = e.message; }
   finally { P.busy = false; }
@@ -882,26 +1016,38 @@ async function guardOpen() {
   try { renderPracticeState(await trader("state")); } catch (e) { $("x-msg").textContent = e.message; }
 }
 async function loadOverview() {
-  const tile = (label, value, sub, cls = "") => `<div class="tile"><span>${label}</span><b class="${cls}">${value}</b><small>${sub}</small></div>`;
+  const tile = (label, value, sub, cls = "", go = "") => `<div class="tile"${go ? ` data-go="${go}" role="button" tabindex="0"` : ""}><span>${label}</span><b class="${cls}">${value}</b><small>${sub}</small></div>`;
+  const LABELS = ["Real account · today", "Practice Desk · today", "Paper · Trend Rider · month", "Signals · today"];
   const now = new Date(), wk = now.toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
   $("ov-sub").textContent = `${now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" })} · ${
     !["Sat", "Sun"].includes(wk) && istHm() >= "09:15" && istHm() <= "15:30" ? "Market open" : "Market closed"} · updated ${istHm()}`;
   const tiles = ["–", "–", "–", "–"].map(() => null);
-  try {
-    const st = (await config("settings")) ?? {};
-    const trades = await rows(sb.from("signals").select("pnl_rs").in("status", CLOSED).gte("date", st.paper_start ?? "2000-01-01"));
+  const today = istToday(), m0 = today.slice(0, 8) + "01";
+  try { // 3. paper: Trend Rider this month
+    const st = (await config("settings")) ?? {}, from = [m0, String(st.paper_start ?? m0)].sort().pop();
+    const [trades, todays] = await Promise.all([rows(sb.from("signals").select("pnl_rs").in("status", CLOSED).gte("date", from)),
+      rows(sb.from("signals").select("status").eq("date", today))]);
     const tot = trades.reduce((a, t) => a + (t.pnl_rs ?? 0), 0), wins = trades.filter((t) => (t.pnl_rs ?? 0) > 0).length;
-    tiles[0] = tile("Trend Rider · paper P&amp;L", trades.length ? rupee(tot) : "₹0", `${trades.length} trade${trades.length === 1 ? "" : "s"} · real premiums`, tot >= 0 ? "up" : "down");
-    tiles[1] = tile("Win rate", trades.length ? `${Math.round((wins / trades.length) * 100)}%` : "–", trades.length ? `Avg ${rupee(tot / trades.length)} per trade` : "No closed trades yet");
+    tiles[2] = tile(LABELS[2], rupee(tot), `${trades.length} trade${trades.length === 1 ? "" : "s"}${trades.length ? ` · ${Math.round((wins / trades.length) * 100)}% won` : ""} · today ${todays.length ? `${todays.length} setup${todays.length === 1 ? "" : "s"}` : "no setup"}`,
+      tot >= 0 ? "up" : "down", "results");
+  } catch (e) { console.error(e); }
+  try { // 4. Signal Desk
+    const all = await rows(sb.from("signal_alerts").select("*").gte("date", m0).order("date").order("time"));
+    const td = all.filter((a) => a.date === today), done = all.filter((a) => SD_DONE.includes(a.status)), hit = done.filter((a) => a.status === "HIT").length;
+    const last = td[td.length - 1], lr = last ? sdTrack(last) : null;
+    tiles[3] = tile(LABELS[3], `${td.length} alert${td.length === 1 ? "" : "s"}`,
+      `${last ? `${esc(sdLabel(last))} ${last.time} · ${lr.pts == null ? lr.status.toLowerCase() : lr.status === "RUNNING" ? `running ${sdPts(lr.pts)}` : `${lr.status} ${sdPts(lr.pts)}`} · ` : ""}month ${done.length ? `${Math.round((hit / done.length) * 100)}% hit of ${done.length}` : "no results yet"}`,
+      "", "signals");
   } catch (e) { console.error(e); }
   let gs = null;
   try { gs = await trader("state"); } catch (e) { console.error(e); }
   if (gs) {
     const g = gs.guard ?? {}, lim = { ...GUARD_DEFAULTS, ...(g.limits ?? {}) };
     const day = g.day && g.day.date === gs.date ? g.day : null, pnl = day?.pnl ?? 0;
-    tiles[2] = tile("Today · real account", day ? rupee(pnl) : "₹0",
-      `${day?.trades ?? 0}/${lim.max_trades} trades · cap −₹${num(day?.cap ?? lim.loss_limit, 0)} · ${pnl < 0 ? Math.min(100, Math.round((-pnl / (day?.cap ?? lim.loss_limit)) * 100)) : 0}% used`, pnl >= 0 ? "up" : "down");
-    tiles[3] = tile("Practice desk", rupee(gs.realised ?? 0), `${gs.trades.length} trade${gs.trades.length === 1 ? "" : "s"} today · balance ₹${num(gs.account?.balance ?? 0, 0)}`, (gs.realised ?? 0) >= 0 ? "up" : "down");
+    const lockedNow = Boolean(g.lock) || day?.locked_by_app;
+    tiles[0] = tile(LABELS[0], day ? rupee(pnl) : "₹0",
+      `${lockedNow ? "🔒 " : ""}${day?.trades ?? 0}/${lim.max_trades} trades · cap −₹${num(day?.cap ?? lim.loss_limit, 0)}${day?.mtd != null ? ` · month ${rs(Math.round(day.mtd + pnl))}` : ""}`, pnl >= 0 ? "up" : "down", "guard");
+    tiles[1] = tile(LABELS[1], rupee(gs.realised ?? 0), `${gs.trades.length} trade${gs.trades.length === 1 ? "" : "s"} · balance ₹${num(gs.account?.balance ?? 0, 0)}`, (gs.realised ?? 0) >= 0 ? "up" : "down", "practice");
     const pr = gs.protect ?? {}, up = pr.up && pr.up.date === gs.date ? pr.up : null;
     const ex = (pr.executors ?? []).find((e) => e.paired);
     const locked = Boolean(g.lock) || up?.mode === "LOCKED";
@@ -916,7 +1062,11 @@ async function loadOverview() {
       ["Guard server", !ex ? `<span class="warn">not paired</span>` : ago == null ? "paired" : ago < 120 ? `checked ${ago}s ago` : ago < 5400 ? `checked ${Math.round(ago / 60)} min ago` : `last seen ${esc(fmtTime(ex.last_seen))}`],
     ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
   } else $("ov-guard").innerHTML = `<tr><td class="hint">Guard status unavailable right now.</td></tr>`;
-  $("ov-tiles").innerHTML = tiles.map((t, i) => t ?? tile(["Trend Rider · paper P&amp;L", "Win rate", "Today · real account", "Practice desk"][i], "–", "&nbsp;")).join("");
+  $("ov-tiles").innerHTML = tiles.map((t, i) => t ?? tile(LABELS[i], "–", "&nbsp;")).join("");
+  document.querySelectorAll("#ov-tiles .tile[data-go]").forEach((el) => {
+    el.onclick = () => showTab(el.dataset.go);
+    el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showTab(el.dataset.go); } };
+  });
   try {
     const list = await rows(sb.from("signals").select("*").eq("date", istToday()).order("id", { ascending: false }).limit(8));
     const tone = { PENDING: "warn", TRIGGERED: "ok", TARGET: "ok", SL: "err", SKIPPED: "", CANCELLED: "", TIME_EXIT: "" };

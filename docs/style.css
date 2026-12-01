@@ -369,3 +369,18 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
   #lv-chart.live, #pc-chart.chart-box.live { height: 320px; }
   .side { padding-top: max(12px, env(safe-area-inset-top)); }
 }
+
+/* ---------- Signals tab (Signal Desk alert cards) + clickable Overview tiles */
+.tile[data-go] { cursor: pointer; }
+.tile[data-go]:hover { border-color: var(--accent); }
+.sd-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.sd-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 15px; background: var(--soft); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sd-card.long { border-left: 4px solid var(--up); }
+.sd-card.short { border-left: 4px solid var(--down); }
+.sd-card .h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.sd-card .h b { font-size: 15px; }
+.sd-card .d { font-size: 12.5px; color: var(--muted); }
+.sd-card .st { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sd-bar { position: relative; height: 6px; border-radius: 3px; background: linear-gradient(90deg, color-mix(in srgb, var(--down) 35%, transparent) 0 40%, color-mix(in srgb, var(--up) 35%, transparent) 40% 100%); }
+.sd-bar i { position: absolute; top: -3px; width: 3px; height: 12px; border-radius: 2px; background: var(--text, currentColor); transform: translateX(-1px); }
+.sd-card button { align-self: flex-start; margin-top: 4px; }
