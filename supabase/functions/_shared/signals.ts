@@ -156,3 +156,13 @@ export function capPerDay(sigs: Signal[], n = SIG.maxPerDay): Signal[] {
     const c = count.get(s.date) ?? 0; if (c >= n) return false; count.set(s.date, c + 1); return true;
   });
 }
+
+// Backtest (sigbt, Nifty 1-min, Dec 2025 – Nov 2026, index outcome +30 / −20, rules exactly as above — 1 Dec 2026):
+//   385 signals on 200 of ~247 days (avg 1.9/day, max 4 — the 5-a-day cap never bound). Break-even hit rate is 40%.
+//   ORB 132 · 41% · +60 pts | PDH/PDL 110 · 43% · +178 pts (all breakouts; no rejections fired) | Candle 143 · 42% · +194 pts.
+//   Halves: Dec–May ORB −30 / PDHL −10 / Candle +114; Jun–Nov ORB +90 / PDHL +188 / Candle +79.
+//   By hour: 09:45 bar 36% (−120), 10:xx 46% (+320), 11:xx 39% (−40), 12:xx 49% (+210), 13:xx 48% (+180), 14:xx 33% (−118).
+//   10:00–13:59 only: Dec–May PDHL 44% +90, Candle 45% +140, ORB 39% −10; Jun–Nov PDHL 53% +200, Candle 42% +70, ORB 49% +180.
+//   Patterns: Tweezer bottom 50% +154, Evening star 53% +100, Bullish engulfing 20% −150 (n=15), Tweezer top 39% −20.
+//   Verdict: slightly above break-even on the index (~+1 pt/signal) — after option costs roughly flat. Useful as alerts/context,
+//   not a standalone system. Owner to decide on going live and any filter changes.
