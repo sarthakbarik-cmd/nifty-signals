@@ -1,0 +1,158 @@
+// Signal Desk (step 3, owner 1 Dec 2026): Nifty 15-minute setups → Telegram alerts + automatic paper tracking. Pure.
+// Rules approved by the owner before any test:
+//  Common — 15-min candles, checked at each close from 09:45 to 14:45.
+//   Bias: UP = EMA20 > EMA50 (15-min, continuous across days) AND close above CPR top; DOWN = mirror; else no signal.
+//   Longs only with UP bias, shorts only with DOWN. No-trade zone: close inside the CPR band or within 20 pts of the pivot.
+//   Key levels: R1 R2 S1 S2 P, CPR top/bottom, PDH PDL PDC (+ max call/put OI strikes when known, live only).
+//   Each setup fires once per direction per day; at most 5 alerts a day (first come, first sent).
+//  1 ORB — opening range = the 09:15 candle; long = first close above its high (short: below its low), with bias;
+//          skipped when the range is < 40 or > 150 pts. Invalid back past the range midpoint.
+//  2 PDH/PDL — breakout: first close above PDH (long) / below PDL (short), with bias;
+//          rejection: candle trades below PDL but closes back above it, green (long) / mirror at PDH (short), with bias.
+//  3 Candle at a key level — hammer / shooting star, engulfing, morning / evening star, piercing / dark cloud, tweezer;
+//          low (bullish) or high (bearish) within 15 pts of a key level (or through it, closing back on the right side);
+//          the 3 candles before moved against the signal; with bias; outside the no-trade zone.
+//  Paper tracking (index): from the signal candle's close, +30 pts before −20 pts (same minute → stop first), else 15:15.
+import { type Candle } from "./candles.ts";
+import { computeLevels, type Levels } from "./levels.ts";
+import { candleDate, candleSlot } from "./time.ts";
+
+export type Dir = "LONG" | "SHORT";
+export type Setup = "ORB" | "PDHL" | "CANDLE";
+export interface Signal { setup: Setup; kind: string; dir: Dir; date: string; time: string; close: number; level: string; level_price: number; invalid: number }
+export const SIG = { start: "09:45", end: "14:45", ntBand: 20, orbMin: 40, orbMax: 150, near: 15, target: 30, stop: 20, exit: "15:15", maxPerDay: 5 };
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const addMin = (hhmm: string, m: number) => { const t = Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3)) + m; return `${pad(Math.floor(t / 60))}:${pad(t % 60)}`; };
+export function emaLine(closes: number[], n: number): number[] {
+  const k = 2 / (n + 1), out: number[] = [];
+  let e = closes[0];
+  for (const c of closes) { e = c * k + e * (1 - k); out.push(e); }
+  return out;
+}
+
+export function biasOf(close: number, e20: number, e50: number, lv: Levels): "UP" | "DOWN" | null {
+  if (e20 > e50 && close > lv.TC) return "UP";
+  if (e20 < e50 && close < lv.BC) return "DOWN";
+  return null;
+}
+export const inNoTrade = (close: number, lv: Levels, band = SIG.ntBand) => (close >= lv.BC && close <= lv.TC) || Math.abs(close - lv.P) <= band;
+export function keyLevels(lv: Levels, extra: { name: string; price: number }[] = []) {
+  return [{ name: "R2", price: lv.R2 }, { name: "R1", price: lv.R1 }, { name: "Pivot", price: lv.P }, { name: "CPR top", price: lv.TC },
+    { name: "CPR bottom", price: lv.BC }, { name: "S1", price: lv.S1 }, { name: "S2", price: lv.S2 }, { name: "PDH", price: lv.PDH },
+    { name: "PDL", price: lv.PDL }, { name: "PDC", price: lv.PDC }, ...extra];
+}
+
+// ---------------------------------------------------------------- candlestick patterns on bar i (uses i-1, i-2)
+const body = (b: Candle) => Math.abs(b.c - b.o), range = (b: Candle) => b.h - b.l;
+const upper = (b: Candle) => b.h - Math.max(b.o, b.c), lower = (b: Candle) => Math.min(b.o, b.c) - b.l;
+const green = (b: Candle) => b.c > b.o, red = (b: Candle) => b.c < b.o;
+export function patternsAt(bars: Candle[], i: number): { name: string; dir: Dir }[] {
+  const b = bars[i], p = bars[i - 1], q = bars[i - 2], out: { name: string; dir: Dir }[] = [];
+  if (!b || range(b) < 10) return out;
+  if (lower(b) >= 2 * body(b) && upper(b) <= body(b) / 3) out.push({ name: "Hammer", dir: "LONG" });
+  if (upper(b) >= 2 * body(b) && lower(b) <= body(b) / 3) out.push({ name: "Shooting star", dir: "SHORT" });
+  if (p) {
+    if (red(p) && green(b) && b.o <= p.c && b.c >= p.o) out.push({ name: "Bullish engulfing", dir: "LONG" });
+    if (green(p) && red(b) && b.o >= p.c && b.c <= p.o) out.push({ name: "Bearish engulfing", dir: "SHORT" });
+    if (red(p) && green(b) && b.o < p.l && b.c > (p.o + p.c) / 2 && b.c < p.o) out.push({ name: "Piercing line", dir: "LONG" });
+    if (green(p) && red(b) && b.o > p.h && b.c < (p.o + p.c) / 2 && b.c > p.o) out.push({ name: "Dark cloud cover", dir: "SHORT" });
+    if (Math.abs(b.l - p.l) <= 5 && green(b)) out.push({ name: "Tweezer bottom", dir: "LONG" });
+    if (Math.abs(b.h - p.h) <= 5 && red(b)) out.push({ name: "Tweezer top", dir: "SHORT" });
+  }
+  if (p && q) {
+    if (red(q) && body(p) <= body(q) / 2 && green(b) && b.c > (q.o + q.c) / 2) out.push({ name: "Morning star", dir: "LONG" });
+    if (green(q) && body(p) <= body(q) / 2 && red(b) && b.c < (q.o + q.c) / 2) out.push({ name: "Evening star", dir: "SHORT" });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- scan
+/** All signals on the test days. `c1` = Nifty 1-min candles oldest first, with warm-up days before the first test day. */
+export function scanSignals(c1: Candle[], testDays: Set<string>, extraLevels: (date: string) => { name: string; price: number }[] = () => []): Signal[] {
+  const byDay = new Map<string, Candle[]>();
+  for (const c of c1) { const d = candleDate(c.t); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d)!.push(c); }
+  const days = [...byDay.keys()].sort();
+  const bars: Candle[] = [];
+  for (const d of days) {
+    const g = byDay.get(d)!;
+    // 15-min bars from 1-min (session-aligned)
+    const m = new Map<string, Candle[]>();
+    for (const c of g) { const s = candleSlot(c.t), mins = Number(s.slice(0, 2)) * 60 + Number(s.slice(3)); const st = 555 + Math.floor((mins - 555) / 15) * 15;
+      const k = `${pad(Math.floor(st / 60))}:${pad(st % 60)}`; if (!m.has(k)) m.set(k, []); m.get(k)!.push(c); }
+    for (const k of [...m.keys()].sort()) { const x = m.get(k)!; bars.push({ t: `${d}T${k}:00+05:30`, o: x[0].o, h: Math.max(...x.map((y) => y.h)), l: Math.min(...x.map((y) => y.l)), c: x[x.length - 1].c }); }
+  }
+  const closes = bars.map((b) => b.c), e20 = emaLine(closes, 20), e50 = emaLine(closes, 50);
+  const lvBy = new Map<string, Levels>();
+  for (let i = 1; i < days.length; i++) {
+    const prev = byDay.get(days[i - 1])!;
+    lvBy.set(days[i], computeLevels({ h: Math.max(...prev.map((x) => x.h)), l: Math.min(...prev.map((x) => x.l)), c: prev[prev.length - 1].c }, SIG.ntBand));
+  }
+  const out: Signal[] = [];
+  let day = "", fired = new Set<string>(), orb: Candle | null = null;
+  for (let i = 4; i < bars.length; i++) {
+    const b = bars[i], d = candleDate(b.t), slot = candleSlot(b.t), close = addMin(slot, 15);
+    if (d !== day) { day = d; fired = new Set(); orb = null; }
+    if (slot === "09:15") orb = b;
+    const lv = lvBy.get(d);
+    if (!testDays.has(d) || !lv || close < SIG.start || close > SIG.end) continue;
+    const bias = biasOf(b.c, e20[i], e50[i], lv);
+    if (!bias || inNoTrade(b.c, lv)) continue;
+    const dir: Dir = bias === "UP" ? "LONG" : "SHORT", pc = bars[i - 1].c;
+    const push = (s: Omit<Signal, "date" | "time" | "close" | "dir">) => {
+      const key = `${s.setup}:${dir}`;
+      if (fired.has(key)) return;
+      fired.add(key); out.push({ ...s, dir, date: d, time: close, close: b.c });
+    };
+    // 1 ORB
+    if (orb && candleDate(orb.t) === d) {
+      const w = orb.h - orb.l, mid = (orb.h + orb.l) / 2;
+      if (w >= SIG.orbMin && w <= SIG.orbMax) {
+        if (dir === "LONG" && b.c > orb.h && pc <= orb.h) push({ setup: "ORB", kind: "ORB breakout", level: "OR high", level_price: orb.h, invalid: mid });
+        if (dir === "SHORT" && b.c < orb.l && pc >= orb.l) push({ setup: "ORB", kind: "ORB breakdown", level: "OR low", level_price: orb.l, invalid: mid });
+      }
+    }
+    // 2 PDH / PDL
+    if (dir === "LONG") {
+      if (b.c > lv.PDH && pc <= lv.PDH) push({ setup: "PDHL", kind: "PDH breakout", level: "PDH", level_price: lv.PDH, invalid: lv.PDH - 20 });
+      else if (b.l < lv.PDL && b.c > lv.PDL && green(b)) push({ setup: "PDHL", kind: "PDL rejection", level: "PDL", level_price: lv.PDL, invalid: b.l });
+    } else {
+      if (b.c < lv.PDL && pc >= lv.PDL) push({ setup: "PDHL", kind: "PDL breakdown", level: "PDL", level_price: lv.PDL, invalid: lv.PDL + 20 });
+      else if (b.h > lv.PDH && b.c < lv.PDH && red(b)) push({ setup: "PDHL", kind: "PDH rejection", level: "PDH", level_price: lv.PDH, invalid: b.h });
+    }
+    // 3 candle pattern at a key level, after a move against the signal
+    const moveAgainst = dir === "LONG" ? bars[i - 1].c < bars[i - 4].c : bars[i - 1].c > bars[i - 4].c;
+    if (moveAgainst) {
+      for (const p of patternsAt(bars, i).filter((x) => x.dir === dir)) {
+        const lows = Math.min(b.l, bars[i - 1].l, bars[i - 2].l), highs = Math.max(b.h, bars[i - 1].h, bars[i - 2].h);
+        const ext = dir === "LONG" ? (p.name === "Morning star" ? lows : b.l) : (p.name === "Evening star" ? highs : b.h);
+        const lvl = keyLevels(lv, extraLevels(d)).find((k) => dir === "LONG" ? ext <= k.price + SIG.near && b.c >= k.price : ext >= k.price - SIG.near && b.c <= k.price);
+        if (lvl) { push({ setup: "CANDLE", kind: p.name, level: lvl.name, level_price: lvl.price, invalid: ext }); break; }
+      }
+    }
+  }
+  return out;
+}
+
+/** Index outcome on 1-min candles after the signal candle's close: +target before −stop (same minute → stop), else at 15:15. */
+export function trackIndex(c1Day: Candle[], s: Signal): { status: "HIT" | "MISS" | "TIME"; pts: number; exit_time: string } {
+  const sg = s.dir === "LONG" ? 1 : -1, tp = s.close + sg * SIG.target, sl = s.close - sg * SIG.stop;
+  let last: Candle | null = null;
+  for (const k of c1Day) {
+    const m = candleSlot(k.t);
+    if (m < s.time) continue;
+    if (m >= SIG.exit) break;
+    last = k;
+    if (sg > 0 ? k.l <= sl : k.h >= sl) return { status: "MISS", pts: -SIG.stop, exit_time: m };
+    if (sg > 0 ? k.h >= tp : k.l <= tp) return { status: "HIT", pts: SIG.target, exit_time: m };
+  }
+  return { status: "TIME", pts: last ? Math.round(sg * (last.c - s.close) * 100) / 100 : 0, exit_time: SIG.exit };
+}
+
+/** Apply the 5-a-day cap (first come, first sent) — signals sorted by time. */
+export function capPerDay(sigs: Signal[], n = SIG.maxPerDay): Signal[] {
+  const count = new Map<string, number>();
+  return [...sigs].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).filter((s) => {
+    const c = count.get(s.date) ?? 0; if (c >= n) return false; count.set(s.date, c + 1); return true;
+  });
+}

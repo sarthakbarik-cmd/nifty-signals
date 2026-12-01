@@ -1,0 +1,56 @@
+import { biasOf, capPerDay, inNoTrade, patternsAt, scanSignals, type Signal, trackIndex } from "../functions/_shared/signals.ts";
+import { computeLevels } from "../functions/_shared/levels.ts";
+import { eq, ok } from "./helpers.ts";
+
+const B = (o: number, h: number, l: number, c: number) => ({ t: "2026-12-02T10:00:00+05:30", o, h, l, c });
+
+Deno.test("patterns: hammer, shooting star, engulfing, piercing, dark cloud, stars, tweezers", () => {
+  const names = (bars: ReturnType<typeof B>[]) => patternsAt(bars, bars.length - 1).map((p) => p.name);
+  eq(names([B(100, 101, 80, 99)]).includes("Hammer"), false); // upper wick 1 > body/3 → not a hammer
+  eq(names([B(100, 100.2, 80, 99)]).includes("Hammer"), true);
+  eq(names([B(100, 120, 99.8, 101)]).includes("Shooting star"), true);
+  eq(names([B(110, 111, 99, 100), B(99, 115, 98, 112)]).includes("Bullish engulfing"), true);
+  eq(names([B(100, 112, 99, 110), B(111, 112, 96, 98)]).includes("Bearish engulfing"), true);
+  eq(names([B(120, 121, 100, 101), B(98, 115, 97, 112)]).includes("Piercing line"), true);
+  eq(names([B(100, 121, 99, 120), B(123, 124, 105, 108)]).includes("Dark cloud cover"), true);
+  eq(names([B(120, 121, 99, 100), B(100, 103, 97, 101), B(101, 116, 100, 115)]).includes("Morning star"), true);
+  eq(names([B(100, 121, 99, 120), B(120, 123, 117, 119), B(119, 120, 104, 105)]).includes("Evening star"), true);
+  eq(names([B(110, 111, 100, 102), B(102, 112, 101.5, 109)]).includes("Tweezer bottom"), true);
+  eq(names([B(100, 2 + 1.5, 0, 0)]), []); // tiny range: nothing
+});
+
+Deno.test("bias and no-trade zone", () => {
+  const lv = computeLevels({ h: 26000, l: 25800, c: 25900 }, 20); // P 25,900, BC 25,900, TC 25,900
+  eq([biasOf(25950, 2, 1, lv), biasOf(25850, 1, 2, lv), biasOf(25950, 1, 2, lv)], ["UP", "DOWN", null]);
+  eq([inNoTrade(25915, lv), inNoTrade(25930, lv)], [true, false]);
+});
+
+Deno.test("tracking: +30 before −20, stop first in the same minute, else 15:15", () => {
+  const m = (hhmm: string, h: number, l: number, c: number) => ({ t: `2026-12-02T${hhmm}:00+05:30`, o: c, h, l, c });
+  const s: Signal = { setup: "ORB", kind: "ORB breakout", dir: "LONG", date: "2026-12-02", time: "10:00", close: 26000, level: "OR high", level_price: 25990, invalid: 25970 };
+  eq(trackIndex([m("09:59", 26100, 25900, 26000), m("10:00", 26010, 25995, 26005), m("10:05", 26031, 26000, 26025)], s), { status: "HIT", pts: 30, exit_time: "10:05" });
+  eq(trackIndex([m("10:01", 26035, 25979, 26000)], s).status, "MISS");
+  eq(trackIndex([m("10:01", 26010, 25990, 26000), m("15:14", 26012, 26000, 26008)], s), { status: "TIME", pts: 8, exit_time: "15:15" });
+});
+
+Deno.test("cap: at most 5 a day, earliest first", () => {
+  const s = (time: string, date = "2026-12-02") => ({ setup: "ORB", kind: "x", dir: "LONG", date, time, close: 1, level: "", level_price: 1, invalid: 0 } as Signal);
+  const r = capPerDay([s("11:00"), s("09:45"), s("10:00"), s("12:00"), s("13:00"), s("14:00"), s("10:00", "2026-12-03")]);
+  eq(r.map((x) => x.date + " " + x.time), ["2026-12-02 09:45", "2026-12-02 10:00", "2026-12-02 11:00", "2026-12-02 12:00", "2026-12-02 13:00", "2026-12-03 10:00"]);
+});
+
+Deno.test("scan: an ORB breakout with up bias fires once; no signal inside the no-trade zone", () => {
+  // day 1 (levels source) flat 25,800–25,900; day 2 trends up from 25,950
+  const c1: { t: string; o: number; h: number; l: number; c: number }[] = [];
+  const at = (d: string, mins: number) => { const h = Math.floor(mins / 60), mm = mins % 60; return `${d}T${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}:00+05:30`; };
+  for (let m = 555; m < 930; m++) { const p = 25850 + 50 * Math.sin(m / 30); c1.push({ t: at("2026-12-01", m), o: p, h: p + 2, l: p - 2, c: p }); }
+  for (let m = 555; m < 930; m++) {
+    const p = m < 570 ? 25960 + (m - 555) * 3 : 26005 + (m - 570) * 0.6; // opening range ~25,959–26,003 (44 pts), then steady rise
+    c1.push({ t: at("2026-12-02", m), o: p, h: p + 1, l: p - 1, c: p });
+  }
+  const sigs = scanSignals(c1, new Set(["2026-12-02"]));
+  const orb = sigs.filter((s) => s.setup === "ORB");
+  eq(orb.length, 1);
+  eq([orb[0].dir, orb[0].kind], ["LONG", "ORB breakout"]);
+  ok(sigs.every((s) => s.time >= "09:45" && s.time <= "14:45"));
+});
