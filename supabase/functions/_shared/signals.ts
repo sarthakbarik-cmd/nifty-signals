@@ -175,3 +175,6 @@ export function capPerDay(sigs: Signal[], n = SIG.maxPerDay): Signal[] {
 //   Patterns: Tweezer bottom 50% +154, Evening star 53% +100, Bullish engulfing 20% −150 (n=15), Tweezer top 39% −20.
 //   Verdict: slightly above break-even on the index (~+1 pt/signal) — after option costs roughly flat. Useful as alerts/context,
 //   not a standalone system. Owner to decide on going live and any filter changes.
+// + 09:20 morning bias (owner's idea, 1 Dec 2026): WITH 270 · 44% · +578 pts | NO bias day 93 · 35% · −210 | AGAINST 22 · 41% · +64.
+//   WITH by half: Dec–May 40% · 0 pts, Jun–Nov 48% · +578. WITH by setup: PDH/PDL 50% +388, Candle 45% +240, ORB 39% −50.
+//   WITH + 10:00–13:59: Dec–May 93 · 42% · +90, Jun–Nov 101 · 52% · +630 → 194 signals on 124 days (~0.8/day).
