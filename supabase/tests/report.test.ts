@@ -43,7 +43,7 @@ Deno.test("full report stitches the three parts", () => {
   const txt = dayReport("2026-12-02", { day: { pnl: 0, peak: 0, trades: 0, cap: 2000, lock_reason: null, alerts: [] }, trades: [], month: null },
     { today: [], month: [] }, { rows: [], balance: 50000 });
   ok(txt.startsWith("📊 DAY REPORT · Wed, 02 Dec"));
-  ok(txt.includes("1️⃣ REAL") && txt.includes("2️⃣ PAPER") && txt.includes("3️⃣ PRACTICE DESK") && txt.includes("Real: no trades today."));
+  ok(txt.includes("1️⃣ REAL") && txt.includes("2️⃣ SIGNALS (paper)") && txt.includes("3️⃣ PRACTICE DESK") && txt.includes("Real: no trades today."));
 });
 
 Deno.test("monthly report: totals, best/worst, give-back, trade number, hours, rules, invest", () => {
@@ -65,6 +65,15 @@ Deno.test("monthly report: totals, best/worst, give-back, trade number, hours, r
   ok(txt.includes("By trade number: #1 +₹5,900 (3/3 won) · #2 +₹3,250 (2/3 won) · #3+ −₹2,700 (0/2 won)"));
   ok(txt.includes("Best hour 09:00 +₹5,900 · weakest 13:00 −₹1,400"));
   ok(txt.includes("Rules that stepped in: loss cap 1 day(s) · profit floor 1 day(s) · per-trade stop ×1"));
-  ok(txt.includes("Trend Rider +₹640 · 1 trades · 100% won"));
+  ok(txt.includes("Trend Rider +₹640 · 1 trade · 100% won"));
   ok(txt.includes("Invest 50% ≈ ₹3,200"));
+});
+
+Deno.test("signal desk line: today's alerts with results and the month's record", async () => {
+  const { signalLine } = await import("../functions/_shared/report.ts");
+  const a = { kind: "PDH breakout", dir: "LONG", time: "10:15", status: "HIT", pts: 30, opt_pnl: 1240 };
+  const b = { kind: "Tweezer bottom", dir: "LONG", time: "12:30", status: "MISS", pts: -20, opt_pnl: -760, practice_only: true };
+  eq(signalLine([a, b], [a, b, { ...a, time: "11:00" }]),
+    "Signal Desk: today PDH breakout ↑ 10:15 HIT +30 pts (option +₹1,240); Tweezer bottom ↑ 12:30 MISS -20 pts (option −₹760) · practice · month 3 alerts, 67% hit, +40 pts, option +₹1,720");
+  eq(signalLine([], []), "Signal Desk: no alert today · month 0 alerts");
 });

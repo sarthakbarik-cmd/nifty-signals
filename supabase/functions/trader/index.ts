@@ -247,12 +247,14 @@ async function sendReport(date: string): Promise<string> {
   const settings = (await cfg<Record<string, any>>("settings")) ?? {};
   const paperFrom = [m0, String(settings.paper_start ?? m0)].sort().pop()!;
   const { data: trMonth } = await db.from("signals").select("status,pnl_rs,side,date").gte("date", paperFrom).lte("date", date);
+  const { data: sigRows } = await db.from("signal_alerts").select("date,kind,dir,time,status,pts,opt_pnl,sent,practice_only").gte("date", m0).lte("date", date).order("time");
   const ms = monthStats(((monthRows ?? []) as { pnl: number }[]).map((r) => Number(r.pnl)));
   const r = await rules(), prac = await todays(date);
   const text = dayReport(date,
     { day: day ? { ...day, alerts: day.alerts ?? [] } as any : null, trades: (trades ?? []) as any,
       month: { total: ms.mtd, target: c.month_target, floor: monthFloor(ms.peak, c), lock: (await monthLock(date))?.reason ?? null } },
-    { today: (trToday ?? []) as any, month: (trMonth ?? []) as any },
+    { today: (trToday ?? []) as any, month: (trMonth ?? []) as any,
+      sigToday: ((sigRows ?? []) as any[]).filter((x) => x.date === date), sigMonth: (sigRows ?? []) as any },
     { rows: prac as any, balance: practiceAccount(await accountTrades(r), r).balance });
   await telegram(text);
   return text;
@@ -264,15 +266,16 @@ async function sendMonthReport(month: string): Promise<string> {
   const next = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 1)).toISOString().slice(0, 10); // 1st of next month
   const settings = (await cfg<Record<string, any>>("settings")) ?? {};
   const paperFrom = [from, String(settings.paper_start ?? from)].sort().pop()!;
-  const [{ data: days }, { data: trades }, { data: prac }, { data: paper }] = await Promise.all([
+  const [{ data: days }, { data: trades }, { data: prac }, { data: paper }, { data: sig }] = await Promise.all([
     db.from("real_days").select("date,pnl,peak,trades,lock_reason,alerts").gte("date", from).lt("date", next).order("date"),
     db.from("real_trades").select("date,seq,entry_at,pnl,status").gte("date", from).lt("date", next),
     db.from("practice_trades").select("status,pnl_rs,entry_at,exit_at").gte("date", from).lt("date", next),
     db.from("signals").select("status,pnl_rs").gte("date", paperFrom).lt("date", next),
+    db.from("signal_alerts").select("kind,dir,time,status,pts,opt_pnl").gte("date", from).lt("date", next),
   ]);
   const ms = monthStats(((days ?? []) as { pnl: number }[]).map((r) => Number(r.pnl)));
   const text = monthReport(month, (days ?? []) as any, (trades ?? []) as any, (prac ?? []) as any, (paper ?? []) as any,
-    { target: c.month_target, floor: monthFloor(ms.peak, c), lock: (await monthLock(month + "-01"))?.reason ?? null, capital: Number(settings.guard_capital ?? 50000) });
+    { target: c.month_target, floor: monthFloor(ms.peak, c), lock: (await monthLock(month + "-01"))?.reason ?? null, capital: Number(settings.guard_capital ?? 50000) }, (sig ?? []) as any);
   await telegram(text);
   await log("info", `month report ${month}`, { total: ms.mtd });
   return text;
