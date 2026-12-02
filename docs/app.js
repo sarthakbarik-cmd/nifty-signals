@@ -1,6 +1,6 @@
 // Dashboard: Today (levels, Phase 2) and Data (candles, Phase 1) — Supabase edition.
 // Reads tables through owner-only RLS and calls the `api` Edge Function. No order actions anywhere.
-import { LiveChart, LiveFeed } from "./live.js";
+import { LiveChart, LiveFeed } from "./live.js?v=20261202b"; // ?v= : bump with index.html so files always match
 const { supabaseUrl, supabaseKey } = window.NIFTY_CONFIG;
 const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
 
@@ -729,14 +729,8 @@ async function applyAlert() {
 // ---------- results (Phase 4)
 const rupee = (x) => `${x < 0 ? "−" : "+"}₹${Math.round(Math.abs(x)).toLocaleString("en-IN")}`;
 const CLOSED = ["TARGET", "SL", "TIME_EXIT"];
-// Main plan B ("Trend Rider") is shown above; background plans are set in app_config.settings.shadow_variants (D, E).
-const VARIANT_NAMES = {
-  B: "Trend Rider · ATR SL, 2R (main plan)", D: "D · ATR SL, next-level target", E: "E · green–red–green, half at 1.5R + trail",
-  A: "A · spec SL, 2R", C: "C · signal-candle SL, 2R", F: "F · half at 2R + trail", G: "G · E on trend days",
-};
-
 async function loadResults() {
-  const kp = $("res-kpis"), tb = $("res-trades"), vb = $("res-variants");
+  const kp = $("res-kpis"), tb = $("res-trades");
   try {
     const cfg = await rows(sb.from("app_config").select("value").eq("key", "settings"));
     const st = cfg[0]?.value ?? {};
@@ -775,26 +769,6 @@ async function loadResults() {
         <td>${rupee(t._run)}</td></tr>`).join("")}
     </table></div>` : `<p class="hint">No closed paper trades yet. Trades appear here after they hit the SL, the target, or the 15:15 exit.</p>`;
 
-    const shadow = await rows(sb.from("shadow_trades").select("variant,status,r_mult").in("status", CLOSED).gte("date", start));
-    const bt = await rows(sb.from("backtest_trades").select("variant,r_mult").in("status", CLOSED).limit(5000));
-    const agg = (list) => {
-      const o = {};
-      for (const t of list) { const a = (o[t.variant] ??= { n: 0, w: 0, r: 0 }); a.n++; a.r += t.r_mult ?? 0; if ((t.r_mult ?? 0) > 0) a.w++; }
-      return o;
-    };
-    const sv = agg(shadow), bv = agg(bt);
-    const shown = ["B", ...(Array.isArray(st.shadow_variants) ? st.shadow_variants : ["D", "E"])];
-    vb.innerHTML = `<div class="table-wrap"><table class="signals">
-      <tr><th>Plan</th><th>Paper period: trades</th><th>Winners</th><th>Total R</th><th>Avg R</th><th>12-month backtest: avg R</th></tr>
-      ${shown.map((v) => {
-        const a = v === "B" ? null : sv[v], b = bv[v];
-        if (v === "B") return `<tr><td>${esc(VARIANT_NAMES.B)}</td><td colspan="4" class="hint">live paper trades — see above</td>
-          <td>${b ? `${num(b.r / b.n)} <span class="hint">(${b.n} trades)</span>` : "–"}</td></tr>`;
-        return `<tr><td>${esc(VARIANT_NAMES[v] ?? v)}</td><td>${a?.n ?? 0}</td><td>${a ? a.w : "–"}</td>
-          <td class="${(a?.r ?? 0) >= 0 ? "up" : "down"}">${a ? num(a.r) : "–"}</td><td>${a ? num(a.r / a.n) : "–"}</td>
-          <td>${b ? `${num(b.r / b.n)} <span class="hint">(${b.n} trades)</span>` : "–"}</td></tr>`;
-      }).join("")}
-    </table></div>`;
   } catch (e) {
     kp.innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }

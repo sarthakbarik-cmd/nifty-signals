@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20261202b" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -145,7 +145,7 @@
 
       <!-- ================= PERFORMANCE ================= -->
       <div id="tab-results" class="hidden">
-        <div class="pagehead"><h1>Performance</h1><p>How the main plan and the shadow plans are doing on paper.</p></div>
+        <div class="pagehead"><h1>Performance</h1><p>How the Trend Rider paper strategy is doing. Signal Desk results are on the Signals page.</p></div>
         <section class="card">
           <div class="card-head">
             <h2>Trend Rider · paper performance</h2>
@@ -155,12 +155,6 @@
             prices from Upstox (so time decay is included), 1 lot each, minus <span id="res-cost">₹60</span> costs per trade.</p>
           <div id="res-kpis" class="kpis"></div>
           <div id="res-trades"></div>
-        </section>
-        <section class="card">
-          <h2>Shadow plans</h2>
-          <p class="hint">Each day is replayed after the close through the shadow plans (now D and E), in R (1R = the trade's risk).
-            “12-month backtest” is the same plan over Nov 2025 – Nov 2026, for comparison.</p>
-          <div id="res-variants"></div>
         </section>
       </div>
 
@@ -285,7 +279,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js"></script>
-  <script type="module" src="app.js"></script>
+  <script src="config.js?v=20261202b"></script>
+  <script type="module" src="app.js?v=20261202b"></script>
 </body>
 </html>
