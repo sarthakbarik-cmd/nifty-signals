@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
   <script>try { const t = localStorage.getItem("nd-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <link rel="stylesheet" href="style.css?v=20261202i" />
+  <link rel="stylesheet" href="style.css?v=20261202j" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -341,7 +341,14 @@
 
       <!-- ================= DATA & LOGS ================= -->
       <div id="tab-data" class="hidden">
-        <div class="pagehead"><h1>Data &amp; Logs</h1><p>Candle storage, data checks and what the app has been doing.</p></div>
+        <div class="pagehead"><h1>Data &amp; Logs</h1><p>Backup, candle storage, data checks and what the app has been doing.</p></div>
+        <section class="card">
+          <div class="card-head"><h2>Backup</h2><button id="btn-backup" class="primary">Download backup (.zip)</button></div>
+          <p class="hint">Everything that can't be rebuilt, as CSV files (open in Excel or Google Sheets): real-account journal (days + trades),
+            practice trades, Signal Desk alerts and your rules. Candles, levels and OI are not included — they can be fetched again from Upstox.
+            The file only goes to this device; save it to iCloud / Google Drive yourself.</p>
+          <p id="backup-msg" class="hint"></p>
+        </section>
         <section class="card">
           <h2>Data sync</h2>
           <p class="hint">Fetch, store and check index candles (15-min, 1-min, daily) for a date range, and compute
@@ -381,7 +388,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js?v=20261202i"></script>
-  <script type="module" src="app.js?v=20261202i"></script>
+  <script src="config.js?v=20261202j"></script>
+  <script type="module" src="app.js?v=20261202j"></script>
 </body>
 </html>

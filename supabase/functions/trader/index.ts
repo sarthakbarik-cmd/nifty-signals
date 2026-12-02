@@ -468,7 +468,7 @@ async function health(forceReport = false) {
     `Function calls: ${counted ? `this month ${mtd.toLocaleString("en-IN")} in ${counted} day${counted === 1 ? "" : "s"} → ~${proj.toLocaleString("en-IN")} of 500,000 (${Math.round((proj / 500_000) * 100)}%)` : "counting starts today"}${perDay ? ` · ~${perDay.toLocaleString("en-IN")}/day lately` : ""}`,
     `Biggest tables: ${top.join(" · ")}`,
     `Cleanup (weekly, automatic): scheduler history ${Number(h.cron_rows).toLocaleString("en-IN")} rows (7 days kept) · app log ${h.log_days ?? 0} days (90 kept, errors 180)`,
-    `💾 Backup: download your journal and practice trades (Data & Logs → Export).`,
+    `💾 Backup: Data & Logs → Download backup (.zip) — journal, practice trades, alerts, rules.`,
     `Next review: first Saturday of ${new Date(Date.UTC(2000, nextQ - 1, 1)).toLocaleString("en-IN", { month: "long", timeZone: "UTC" })}.`].join("\n");
   await telegram(text);
   return { alerts: alerts.length, report: text };

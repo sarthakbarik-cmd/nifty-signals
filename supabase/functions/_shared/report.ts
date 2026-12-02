@@ -163,6 +163,6 @@ export function monthReport(month: string, days: MonthDay[], trades: MonthTrade[
     : "No practice trades this month.");
   // invest
   lines.push("", total > 0 ? `💰 Invest 50% ≈ ₹${F(Math.round(total / 2 / 100) * 100)} in your Dhan mutual fund (withdraw from Upstox to bank → buy on Dhan).`
-    : "📒 No profit this month — nothing to invest.", "Review the rules together this weekend: what to keep, what to change.", "(P&L before charges)");
+    : "📒 No profit this month — nothing to invest.", "Review the rules together this weekend: what to keep, what to change.", "💾 Backup: Data & Logs → Download backup (.zip) — save it to iCloud / Google Drive.", "(P&L before charges)");
   return lines.join("\n");
 }
