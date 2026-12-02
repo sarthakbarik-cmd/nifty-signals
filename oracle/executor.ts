@@ -4,7 +4,7 @@
 //   Dhan:   read positions · set the day's P&L Exit (loss / profit / kill switch)
 // It only makes OUTGOING HTTPS calls. Identity (random id + secret) is created on first start and stays on this server;
 // the owner pairs it from the dashboard by matching the 6-character code.
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 const FN = "https://ukqwwlxerebcnhpqhmkm.supabase.co/functions/v1/trader";
 const STATE_DIR = Deno.env.get("NG_STATE") ?? "/var/lib/nifty-guard";
 const UPSTOX = "https://api.upstox.com";
@@ -41,8 +41,8 @@ async function publicIp(): Promise<string> {
 }
 
 // ---------------------------------------------------------------- Upstox
-async function up(token: string, path: string, init: RequestInit = {}): Promise<Json> {
-  const r = await fetch(UPSTOX + path, { ...init, headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+async function up(token: string, path: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<Json> {
+  const r = await fetch(UPSTOX + path, { ...init, headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(timeoutMs) });
   const t = await r.text();
   if (!r.ok) throw new Error(`Upstox ${r.status} ${path.split("?")[0]}: ${t.slice(0, 200)}`);
   return JSON.parse(t);
@@ -79,7 +79,8 @@ export function exitPlan(positions: Json[], keys: string[], all: boolean): { mod
 /** Upstox "Exit all positions" for one F&O segment (MARKET orders, auto-sliced, any product). */
 async function upstoxExitAllSegment(token: string, segment: string): Promise<string> {
   try {
-    const r = await up(token, `/v2/order/positions/exit?segment=${encodeURIComponent(segment)}`, { method: "POST", body: "{}" });
+    // 1.3.1: Upstox can take >10 s to answer exit-all (2 Dec 10:03: the exit filled, the reply timed out → false "failed" alarm)
+    const r = await up(token, `/v2/order/positions/exit?segment=${encodeURIComponent(segment)}`, { method: "POST", body: "{}" }, 30_000);
     const n = (r.data?.order_ids ?? []).length, errs = (r.errors ?? []) as Json[];
     if (r.status === "error" || (errs.length && !n)) throw new Error(`exit-all ${segment}: ${JSON.stringify(errs).slice(0, 160)}`);
     return `${segment} exit-all: ${n} market order(s)${errs.length ? `, ${errs.length} error(s): ${JSON.stringify(errs).slice(0, 120)}` : ""}`;
@@ -112,6 +113,13 @@ async function upstoxExit(token: string, positions: Json[], keys: string[], all 
       for (const seg of plan.segments) out.push(await upstoxExitAllSegment(token, seg));
       return `${plan.unknown.length ? `product ${[...new Set(plan.unknown)].join("/")} → ` : ""}${out.join("; ")}`;
     } catch (e) {
+      // no clear answer from Upstox: look at the positions before calling it a failure
+      try {
+        await sleep(2_000);
+        const now2 = ((await up(token, "/v2/portfolio/short-term-positions")).data ?? []) as Json[];
+        const stillOpen = now2.filter((p) => keys.includes(String(p.instrument_token)) && Number(p.quantity) !== 0);
+        if (!stillOpen.length) return `exit-all reply unclear (${(e as Error).message.slice(0, 80)}) — positions checked: closed`;
+      } catch { /* fall through */ }
       // exit-all failed: fall back to our own orders, but only where the product is known (never guess one)
       const known = targets.filter((p) => KNOWN_PRODUCTS.has(String(p.product ?? "")));
       if (!known.length) throw e;
