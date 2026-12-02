@@ -105,6 +105,10 @@ body {
 .side-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
 .side-status.ok::before { background: var(--up); box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 20%, transparent); }
 .side-status.err::before { background: var(--down); }
+.reload { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 30px; margin: 6px 0 8px; padding: 4px 10px; font-size: 12px; border-radius: 8px; justify-content: center; }
+.reload svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.reload.spin svg { animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 #user-box { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; overflow-wrap: anywhere; }
 #user-box button { min-height: 28px; padding: 3px 10px; font-size: 12px; border-radius: 8px; }
 
@@ -312,6 +316,9 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
   .side-foot { padding: 10px 0 0; border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 8px; }
   .side-status { font-size: 0; margin: 0; }
   .side-status::before { width: 10px; height: 10px; }
+  .reload { width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0; border-radius: 12px; }
+  .reload span { display: none; }
+  .reload svg { width: 19px; height: 19px; }
   #user-box { font-size: 0; justify-content: center; }
   #user-box button { font-size: 11px; padding: 4px 6px; min-height: 32px; border-radius: 8px; }
   .content { padding: 24px 24px 48px; padding-right: max(24px, env(safe-area-inset-right)); max-width: none; }
@@ -353,6 +360,9 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
   .side .brand small { display: none; }
   .side-foot { grid-row: 1; grid-column: 2; margin: 0; padding: 0; border: 0; background: none; align-self: center; }
   .side-status { display: none; }
+  .side-foot { display: flex; align-items: center; gap: 8px; }
+  .reload { width: 36px; min-height: 34px; margin: 0; padding: 0; }
+  .reload span { display: none; }
   #user-box { font-size: 0; }
   #user-box button { font-size: 12px; }
   .tabs { grid-row: 2; grid-column: 1 / -1; flex-direction: row; overflow-x: auto; scrollbar-width: none; gap: 4px; margin: 0 -16px; padding: 0 16px; }

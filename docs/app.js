@@ -1174,6 +1174,13 @@ if (new URLSearchParams(location.search).get("upstox") === "ok") {
   history.replaceState(null, "", location.pathname);
 }
 
+// Reload button (sidebar): fetch the newest app files and restart — the home-screen app has no browser reload.
+$("btn-reload").onclick = async () => {
+  $("btn-reload").classList.add("spin"); $("btn-reload").disabled = true;
+  try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch { /* reload anyway */ }
+  location.reload();
+};
+
 // Home-screen web app: cache the app's own files for a fast start (live data is never cached — see sw.js).
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("sw.js").catch((e) => console.warn("service worker not registered:", e.message));
