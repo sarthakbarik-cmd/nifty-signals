@@ -1,6 +1,6 @@
 // Dashboard: Today (levels, Phase 2) and Data (candles, Phase 1) — Supabase edition.
 // Reads tables through owner-only RLS and calls the `api` Edge Function. No order actions anywhere.
-import { LiveChart, LiveFeed } from "./live.js?v=20261202d"; // ?v= : bump with index.html so files always match
+import { LiveChart, LiveFeed } from "./live.js?v=20261202f"; // ?v= : bump with index.html so files always match
 const { supabaseUrl, supabaseKey } = window.NIFTY_CONFIG;
 const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
 
@@ -1123,39 +1123,17 @@ async function loadOverview() {
     tiles[0] = tile(LABELS[0], day ? rupee(pnl) : "₹0",
       `${lockedNow ? "🔒 " : ""}${day?.trades ?? 0}/${lim.max_trades} trades · cap −₹${num(day?.cap ?? lim.loss_limit, 0)}${day?.mtd != null ? ` · month ${rs(Math.round(day.mtd + pnl))}` : ""}`, pnl >= 0 ? "up" : "down", "guard");
     tiles[1] = tile(LABELS[1], rupee(gs.realised ?? 0), `${gs.trades.length} trade${gs.trades.length === 1 ? "" : "s"} · balance ₹${num(gs.account?.balance ?? 0, 0)}`, (gs.realised ?? 0) >= 0 ? "up" : "down", "practice");
-    const pr = gs.protect ?? {}, up = pr.up && pr.up.date === gs.date ? pr.up : null;
+    const pr = gs.protect ?? {};
     const ex = (pr.executors ?? []).find((e) => e.paired);
-    const locked = Boolean(g.lock) || up?.mode === "LOCKED";
-    const mode = locked ? `<span class="down">● Locked</span>` : { TARGET_PROTECT: `<span class="up">● Target hit · protecting</span>`,
-      LOSS_EXIT: `<span class="down">● Loss limit · exiting</span>`, FLOOR_EXIT: `<span class="warn">● Floor · exiting</span>` }[up?.mode] ?? `<span class="up">● Normal</span>`;
     const ago = ex?.last_seen ? Math.round((Date.now() - Date.parse(ex.last_seen)) / 1000) : null;
     $("ov-conn-ex").className = `dot ${!ex ? "err" : ago != null && ago < 120 ? "ok" : ""}`;
     $("ov-conn-ex").textContent = !ex ? "Guard server not paired" : ago != null && ago < 120 ? "Guard server online" : marketOpen() ? "Guard server offline" : "Guard server idle (market closed)";
-    $("ov-guard").innerHTML = [
-      ["Upstox", mode],
-      ["Today's rules", `cap −₹${num(day?.cap ?? lim.loss_limit, 0)} · −₹${num(lim.trade_stop, 0)}/trade · max ${lim.max_trades} trades`],
-      ["Month so far", day?.month_lock ? `<span class="down">🔒 locked for the month</span>` : day?.mtd != null ? `${rs(Math.round(day.mtd + (day.pnl ?? 0)))} of +₹${num(lim.month_target ?? 15000, 0)}${day.mfloor != null ? ` · floor +₹${num(day.mfloor, 0)}` : ""}` : "–"],
-      ["Profit floor", day?.floor != null ? `<span class="up">+₹${num(day.floor, 0)}</span> (best +₹${num(day.peak ?? 0, 0)})` : `starts at +₹${num(lim.target, 0)}`],
-      ["Guard server", !ex ? `<span class="warn">not paired</span>` : ago == null ? "paired" : ago < 120 ? `checked ${ago}s ago` : ago < 5400 ? `checked ${Math.round(ago / 60)} min ago` : `last seen ${esc(fmtTime(ex.last_seen))}`],
-    ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
-  } else $("ov-guard").innerHTML = `<tr><td class="hint">Guard status unavailable right now.</td></tr>`;
+  }
   $("ov-tiles").innerHTML = tiles.map((t, i) => t ?? tile(LABELS[i], "–", "&nbsp;")).join("");
   document.querySelectorAll("#ov-tiles .tile[data-go]").forEach((el) => {
     el.onclick = () => showTab(el.dataset.go);
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showTab(el.dataset.go); } };
   });
-  try {
-    const list = await rows(sb.from("signals").select("*").eq("date", istToday()).order("id", { ascending: false }).limit(8));
-    const tone = { PENDING: "warn", TRIGGERED: "ok", TARGET: "ok", SL: "err", SKIPPED: "", CANCELLED: "", TIME_EXIT: "" };
-    $("ov-setups").innerHTML = list.length ? list.map((x) => {
-      const name = x.strike ? `NIFTY ${num(x.strike, 0)} ${esc(x.side)}` : `NIFTY ${esc(x.side ?? "")}`;
-      const detail = x.pnl_rs != null ? `Premium ₹${num(x.entry_premium)} → ₹${num(x.exit_premium)} · ${esc(x.exit_reason ?? "")}`
-        : x.status === "SKIPPED" || x.status === "CANCELLED" ? esc(x.reason ?? "")
-        : `Trigger ${num(x.trigger)} · SL ${num(x.sl)} · Target ${num(x.target)} · ${esc(x.b_time)} candle`;
-      const val = x.pnl_rs != null ? `<span class="${x.pnl_rs >= 0 ? "up" : "down"}">${rupee(x.pnl_rs)}</span>` : x.r != null && x.status !== "SKIPPED" ? `${num(x.r)}R` : "—";
-      return `<div class="setup"><span><span class="pill ${tone[x.status] ?? ""}">${esc(x.status)}</span></span><div><div class="k">${name}</div><div class="d">${detail}</div></div><div class="v">${val}</div></div>`;
-    }).join("") : `<p class="hint">No setups yet today. The scanner checks after every 15-min candle (09:31–15:16); all past setups are on the Setups page.</p>`;
-  } catch (e) { $("ov-setups").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
 }
 
 if (new URLSearchParams(location.search).get("upstox") === "ok") {

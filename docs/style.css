@@ -454,3 +454,4 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 #tab-settings h3 { margin: 16px 0 8px; font-size: 13.5px; }
 @media (min-width: 761px) and (max-width: 1366px) { .foot-btns { flex-direction: column; margin: 0; } .foot-btns .reload { flex: none; } }
 @media (max-width: 760px) { .foot-btns { margin: 0; } .foot-btns .reload { flex: none; } }
+.ov-col > .conn-line { grid-column: 1 / -1; }
