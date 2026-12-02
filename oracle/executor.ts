@@ -4,7 +4,7 @@
 //   Dhan:   read positions · set the day's P&L Exit (loss / profit / kill switch)
 // It only makes OUTGOING HTTPS calls. Identity (random id + secret) is created on first start and stays on this server;
 // the owner pairs it from the dashboard by matching the 6-character code.
-const VERSION = "1.2.1";
+const VERSION = "1.3.0";
 const FN = "https://ukqwwlxerebcnhpqhmkm.supabase.co/functions/v1/trader";
 const STATE_DIR = Deno.env.get("NG_STATE") ?? "/var/lib/nifty-guard";
 const UPSTOX = "https://api.upstox.com";
@@ -62,17 +62,71 @@ async function upstoxCancelFo(token: string, keys?: Set<string>, keepOwnExits = 
   return open.length;
 }
 
-/** Exit given F&O positions with marketable LIMIT orders (sliced), after cancelling their pending orders. */
-async function upstoxExit(token: string, positions: Json[], keys: string[]) {
+// 1.3.0 (2 Dec 2026): positions from Upstox's Scalper screen carry product "SCP", which the order API rejects ("product is invalid").
+// An exit must never guess a product (a wrong one could OPEN a new position), so for any product we don't know — and for
+// exit-everything (loss cap / floor) — we use Upstox's own "Exit all positions" call, which closes with MARKET orders whatever the product.
+export const KNOWN_PRODUCTS = new Set(["I", "D", "MTF", "CO"]);
+/** How to exit: own orders per position (known products) or Upstox's exit-all for the segments involved. */
+export function exitPlan(positions: Json[], keys: string[], all: boolean): { mode: "orders" | "exit_all"; segments: string[]; unknown: string[] } {
+  const open = positions.filter((p) => isFo(String(p.instrument_token)) && Number(p.quantity) !== 0);
+  const targets = open.filter((p) => keys.includes(String(p.instrument_token)));
+  const unknown = targets.filter((p) => !KNOWN_PRODUCTS.has(String(p.product ?? ""))).map((p) => String(p.product ?? "none"));
+  const segs = (list: Json[]) => [...new Set(list.map((p) => String(p.instrument_token).split("|")[0]))].sort();
+  if (all) return { mode: "exit_all", segments: segs(open), unknown };
+  if (unknown.length) return { mode: "exit_all", segments: segs(targets), unknown };
+  return { mode: "orders", segments: [], unknown };
+}
+/** Upstox "Exit all positions" for one F&O segment (MARKET orders, auto-sliced, any product). */
+async function upstoxExitAllSegment(token: string, segment: string): Promise<string> {
+  try {
+    const r = await up(token, `/v2/order/positions/exit?segment=${encodeURIComponent(segment)}`, { method: "POST", body: "{}" });
+    const n = (r.data?.order_ids ?? []).length, errs = (r.errors ?? []) as Json[];
+    if (r.status === "error" || (errs.length && !n)) throw new Error(`exit-all ${segment}: ${JSON.stringify(errs).slice(0, 160)}`);
+    return `${segment} exit-all: ${n} market order(s)${errs.length ? `, ${errs.length} error(s): ${JSON.stringify(errs).slice(0, 120)}` : ""}`;
+  } catch (e) {
+    if (/UDAPI1111/.test((e as Error).message)) return `${segment}: nothing open`;
+    throw e;
+  }
+}
+/** Upstox fill times are sometimes 5½ h ahead (IST shifted twice): a fill can't be in the future, so pull such times back. */
+export function fixFillTime(ts: string | undefined, nowIst: string): string | undefined {
+  if (!ts || !/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(ts)) return ts;
+  const t = ts.replace("T", " ").slice(0, 19);
+  if (t <= nowIst) return t;
+  const d = new Date(Date.parse(t.replace(" ", "T") + "Z") - 330 * 60_000).toISOString();
+  return `${d.slice(0, 10)} ${d.slice(11, 19)}`;
+}
+const istNow = () => { const d = new Date(Date.now() + 330 * 60_000 + 60_000).toISOString(); return `${d.slice(0, 10)} ${d.slice(11, 19)}`; };
+
+/** Exit F&O positions: own marketable LIMIT orders for known products, Upstox's exit-all otherwise / for exit-everything. */
+async function upstoxExit(token: string, positions: Json[], keys: string[], all = false) {
   const now = Date.now();
   const targets = positions.filter((p) => keys.includes(String(p.instrument_token)) && Number(p.quantity) !== 0 && now - (lastExit.get(String(p.instrument_token)) ?? 0) > 20_000);
   if (!targets.length) return "nothing to exit (or exit already in progress)";
   await upstoxCancelFo(token, new Set(targets.map((p) => String(p.instrument_token))));
-  const done: string[] = [];
+  const plan = exitPlan(positions, keys, all);
+  if (plan.mode === "exit_all") {
+    for (const p of positions) if (isFo(String(p.instrument_token)) && Number(p.quantity) !== 0) lastExit.set(String(p.instrument_token), now);
+    const out: string[] = [];
+    try {
+      for (const seg of plan.segments) out.push(await upstoxExitAllSegment(token, seg));
+      return `${plan.unknown.length ? `product ${[...new Set(plan.unknown)].join("/")} → ` : ""}${out.join("; ")}`;
+    } catch (e) {
+      // exit-all failed: fall back to our own orders, but only where the product is known (never guess one)
+      const known = targets.filter((p) => KNOWN_PRODUCTS.has(String(p.product ?? "")));
+      if (!known.length) throw e;
+      out.push(`exit-all failed (${(e as Error).message.slice(0, 120)}), own orders instead`);
+      return `${out.join("; ")}; ${await placeExits(token, known)}`;
+    }
+  }
+  return placeExits(token, targets);
+}
+async function placeExits(token: string, targets: Json[]) {
+  const now = Date.now(), done: string[] = [];
   for (const p of targets) {
     const qty = Math.abs(Number(p.quantity)), sell = Number(p.quantity) > 0, ltp = Number(p.last_price) || 0;
     const price = tick(sell ? ltp * 0.95 : ltp * 1.05); // marketable limit, within exchange price bands
-    const body = { quantity: qty, product: p.product ?? "I", validity: "DAY", price, tag: "nifty-guard-exit", instrument_token: p.instrument_token,
+    const body = { quantity: qty, product: p.product, validity: "DAY", price, tag: "nifty-guard-exit", instrument_token: p.instrument_token,
       order_type: "LIMIT", transaction_type: sell ? "SELL" : "BUY", disclosed_quantity: 0, trigger_price: 0, is_amo: false, slice: true };
     lastExit.set(String(p.instrument_token), now);
     await up(token, "/v3/order/place", { method: "POST", body: JSON.stringify(body) });
@@ -152,7 +206,7 @@ async function main() {
           if (sig !== fillSig || Date.now() - fillAt > 60_000) {
             try {
               fills = (((await up(tokens.upstox, "/v2/order/trades/get-trades-for-day")).data ?? []) as Json[]).map((f) => ({ instrument_token: f.instrument_token,
-                transaction_type: f.transaction_type, quantity: f.quantity, time: f.exchange_timestamp ?? f.order_timestamp, price: f.average_price,
+                transaction_type: f.transaction_type, quantity: f.quantity, time: fixFillTime(f.exchange_timestamp ?? f.order_timestamp, istNow()), price: f.average_price,
                 symbol: f.trading_symbol }));
               fillSig = sig; fillAt = Date.now();
             } catch (e) { log("fills failed", (e as Error).message); }
@@ -177,7 +231,7 @@ async function main() {
           const keys = a.type === "EXIT_ALL" ? upPositions.filter((p) => isFo(String(p.instrument_token)) && Number(p.quantity) !== 0).map((p) => String(p.instrument_token)) : a.keys as string[];
           // loss limit / floor: cancel EVERY pending F&O order first, so no entry order can open a new position
           const cancelled = a.type === "EXIT_ALL" ? await upstoxCancelFo(tokens.upstox, undefined, true) : 0;
-          const detail = `${cancelled ? `cancelled ${cancelled} pending F&O order(s); ` : ""}${await upstoxExit(tokens.upstox, upPositions, keys)}`;
+          const detail = `${cancelled ? `cancelled ${cancelled} pending F&O order(s); ` : ""}${await upstoxExit(tokens.upstox, upPositions, keys, a.type === "EXIT_ALL")}`;
           results.push({ broker: "upstox", type: a.type, ok: true, detail });
           log("upstox", a.type, detail);
         } catch (e) { results.push({ broker: "upstox", type: a.type, ok: false, detail: (e as Error).message }); log("upstox action failed", (e as Error).message); }
