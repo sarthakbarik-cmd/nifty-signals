@@ -5,6 +5,7 @@
 // Owner (dashboard JWT): underlyings | expiries {u} | chain {u, expiry} | state | place | close {id} | tick
 //                        exec_approve {id} | exec_revoke {id} | feed_url | chart {key, days}
 //                        rules | rules_set {changes} | rules_cancel | telegram_test   (Settings page)
+//                        modify {id, sl_price, target_price, trail} | close_all        (Practice Desk positions)
 // Scheduler (x-cron-secret): guard — every minute 08:45–15:30 IST: morning unlock, server heartbeat check,
 //                        practice backup tick, and the 1-minute Upstox watcher ONLY while the Oracle server is offline.
 //                        journal — 15:40 IST: today's real Upstox result + round-trip trades → real_days / real_trades,
@@ -15,7 +16,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
 import {
-  type GuardDay, guardMessage, guardStep, type Position, PRACTICE_DEFAULTS, practiceAccount, practiceGate, type PracticeRules, practiceTick, type PTrade, UNDERLYINGS,
+  type GuardDay, guardMessage, guardStep, legCharges, type Position, PRACTICE_DEFAULTS, practiceAccount, practiceGate, type PracticeRules, practiceTick, type PTrade,
+  tradeCharges, tradePnl, UNDERLYINGS,
 } from "../_shared/practice.ts";
 import { sendTelegram } from "../_shared/notify.ts";
 import { dayReport, monthReport } from "../_shared/report.ts";
@@ -89,9 +91,10 @@ async function tick(now = new Date()) {
     const ltp = px[t.instrument_key];
     if (ltp == null) continue;
     const res = practiceTick(t, ltp, r);
-    const exit = res.exit ?? (hhmm >= "15:15" ? { status: "TIME", price: Math.round((ltp - r.slippage) * 100) / 100, pnl: Math.round((ltp - r.slippage - t.entry_price) * t.qty - r.cost) } : null);
+    const tp = Math.round((ltp - r.slippage) * 100) / 100;
+    const exit = res.exit ?? (hhmm >= "15:15" ? { status: "TIME", price: tp, pnl: tradePnl(t, tp, r) } : null);
     const patch: Record<string, unknown> = { high_water: res.high, sl_price: res.sl, last_price: ltp, updated_at: now.toISOString() };
-    if (exit) Object.assign(patch, { status: exit.status, exit_price: exit.price, exit_at: now.toISOString(), pnl_rs: exit.pnl });
+    if (exit) Object.assign(patch, { status: exit.status, exit_price: exit.price, exit_at: now.toISOString(), pnl_rs: exit.pnl, charges: tradeCharges(t, exit.price, r) });
     if (exit || res.sl !== t.sl_price || res.high !== t.high_water || ltp !== t.last_price) { await db.from("practice_trades").update(patch).eq("id", t.id); changed++; }
   }
   return changed;
@@ -99,7 +102,7 @@ async function tick(now = new Date()) {
 
 /** All practice trades counted in the paper balance (since capital_from). */
 async function accountTrades(r: PracticeRules): Promise<PTrade[]> {
-  const { data, error } = await db.from("practice_trades").select("date,status,qty,entry_price,sl_price,target_price,sl_pts,tgt_pts,trail,high_water,pnl_rs")
+  const { data, error } = await db.from("practice_trades").select("date,status,qty,entry_price,sl_price,target_price,sl_pts,tgt_pts,trail,high_water,pnl_rs,buy_charges")
     .gte("date", r.capital_from);
   if (error) throw new Error(error.message);
   return (data ?? []) as PTrade[];
@@ -515,8 +518,9 @@ Deno.serve(async (req) => {
         const u = UNDERLYINGS[String(body.u)]; if (!u) throw new HttpError(400, "unknown underlying");
         const rows = ((await up(`/v2/option/chain?instrument_key=${enc(u.key)}&expiry_date=${String(body.expiry)}`)).data ?? []) as any[];
         const spot = Number(rows[0]?.underlying_spot_price ?? 0);
-        const near = rows.map((r) => ({ strike: Number(r.strike_price), ce: { key: r.call_options?.instrument_key, ltp: r.call_options?.market_data?.ltp },
-          pe: { key: r.put_options?.instrument_key, ltp: r.put_options?.market_data?.ltp } }))
+        const near = rows.map((r) => ({ strike: Number(r.strike_price),
+          ce: { key: r.call_options?.instrument_key, ltp: r.call_options?.market_data?.ltp, cp: r.call_options?.market_data?.close_price ?? null },
+          pe: { key: r.put_options?.instrument_key, ltp: r.put_options?.market_data?.ltp, cp: r.put_options?.market_data?.close_price ?? null } }))
           .sort((a, b) => Math.abs(a.strike - spot) - Math.abs(b.strike - spot)).slice(0, 15).sort((a, b) => a.strike - b.strike);
         await tick();
         return json({ spot, rows: near, state: await state() });
@@ -536,13 +540,13 @@ Deno.serve(async (req) => {
         const qty = lots * Number(con.lot_size);
         const ltp = (await ltps([con.instrument_key]))[con.instrument_key];
         if (!ltp) throw new HttpError(502, "no live price for this option");
-        const entry = Math.round((ltp + r.slippage) * 100) / 100;
-        const gate = practiceGate(await accountTrades(r), entry * qty, r);
+        const entry = Math.round((ltp + r.slippage) * 100) / 100, buyCharges = legCharges(entry * qty, "BUY").total;
+        const gate = practiceGate(await accountTrades(r), entry * qty, r, buyCharges);
         if (gate) throw new HttpError(409, gate);
         const row = { date, underlying: String(body.u), instrument_key: con.instrument_key, symbol: con.trading_symbol, side: con.instrument_type,
           strike: Number(con.strike_price), expiry: String(con.expiry).slice(0, 10), lots, lot_size: Number(con.lot_size), qty, entry_at: now.toISOString(),
-          entry_price: entry, sl_pts: sl, tgt_pts: tgt, sl_price: Math.round((entry - sl) * 100) / 100, target_price: Math.round((entry + tgt) * 100) / 100,
-          trail: Boolean(body.trail), high_water: entry, last_price: ltp, status: "OPEN" };
+          entry_price: entry, sl_pts: sl, tgt_pts: tgt, sl_price: sl > 0 ? Math.round((entry - sl) * 100) / 100 : 0, target_price: tgt > 0 ? Math.round((entry + tgt) * 100) / 100 : 0,
+          trail: Boolean(body.trail) && sl > 0, high_water: entry, last_price: ltp, status: "OPEN", buy_charges: buyCharges };
         const { error } = await db.from("practice_trades").insert(row);
         if (error) throw new Error(error.message);
         return json(await state());
@@ -554,7 +558,34 @@ Deno.serve(async (req) => {
         if (!ltp) throw new HttpError(502, "no live price");
         const price = Math.round((ltp - r.slippage) * 100) / 100;
         await db.from("practice_trades").update({ status: "MANUAL", exit_price: price, exit_at: new Date().toISOString(), last_price: ltp,
-          pnl_rs: Math.round((price - t.entry_price) * t.qty - r.cost), updated_at: new Date().toISOString() }).eq("id", t.id);
+          pnl_rs: tradePnl(t, price, r), charges: tradeCharges(t, price, r), updated_at: new Date().toISOString() }).eq("id", t.id);
+        return json(await state());
+      }
+      case "close_all": {
+        const r = await rules(), { date } = ist(), open = (await todays(date)).filter((t) => t.status === "OPEN");
+        const px = await ltps(open.map((t) => t.instrument_key)), now = new Date().toISOString();
+        for (const t of open) {
+          const ltp = px[t.instrument_key]; if (!ltp) continue;
+          const price = Math.round((ltp - r.slippage) * 100) / 100;
+          await db.from("practice_trades").update({ status: "MANUAL", exit_price: price, exit_at: now, last_price: ltp,
+            pnl_rs: tradePnl(t, price, r), charges: tradeCharges(t, price, r), updated_at: now }).eq("id", t.id);
+        }
+        return json(await state());
+      }
+      case "modify": {
+        // edit SL / target of an open practice trade (0 = none). SL must be below and target above the live price.
+        const { data: t } = await db.from("practice_trades").select("*").eq("id", Number(body.id)).eq("status", "OPEN").maybeSingle();
+        if (!t) throw new HttpError(404, "no open practice trade with that id");
+        const ltp = (await ltps([t.instrument_key]))[t.instrument_key] ?? Number(t.last_price);
+        const sl = Math.round(Number(body.sl_price ?? 0) * 100) / 100, tg = Math.round(Number(body.target_price ?? 0) * 100) / 100;
+        if (!(sl >= 0) || !(tg >= 0)) throw new HttpError(400, "prices must be 0 (none) or more");
+        if (sl > 0 && sl >= ltp) throw new HttpError(400, `stop-loss must be below the live price ₹${ltp}`);
+        if (tg > 0 && tg <= ltp) throw new HttpError(400, `target must be above the live price ₹${ltp}`);
+        // sl_pts / tgt_pts switch the rule on and set the trailing step; keep the old step when there was one
+        const slPts = sl > 0 ? (Number(t.sl_pts) > 0 ? Number(t.sl_pts) : Math.max(0.05, Math.round(Math.abs(t.entry_price - sl) * 100) / 100)) : 0;
+        const tgPts = tg > 0 ? Math.max(0.05, Math.round(Math.abs(tg - t.entry_price) * 100) / 100) : 0;
+        await db.from("practice_trades").update({ sl_price: sl, sl_pts: slPts, target_price: tg, tgt_pts: tgPts, trail: Boolean(body.trail) && sl > 0,
+          last_price: ltp, updated_at: new Date().toISOString() }).eq("id", t.id);
         return json(await state());
       }
       default: throw new HttpError(400, `unknown action ${action}`);

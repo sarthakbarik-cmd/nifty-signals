@@ -22,7 +22,30 @@ export const UNDERLYINGS: Record<string, { key: string; tgt: number; sl: number;
 export interface PTrade {
   id?: number; date: string; status: string; qty: number; entry_price: number; sl_price: number; target_price: number;
   sl_pts: number; tgt_pts: number; trail: boolean; high_water: number; exit_at?: string | null; pnl_rs?: number | null;
+  buy_charges?: number | null; // set = real Upstox charges (from 2 Dec 2026); null = the old flat ₹60 per trade
 }
+
+// --------------------------------------------------------------------------- charges (owner, 2 Dec 2026: real formula instead of flat ₹60)
+// Upstox brokerage page (rates effective Mar/Apr 2026), NSE index options: brokerage ₹20 per executed order · STT 0.15% of premium on
+// the SELL side · NSE transaction charge 0.03553% of premium (IPFT included) · SEBI ₹10 per crore · stamp duty 0.003% on the BUY side ·
+// GST 18% on brokerage + transaction charges.
+export const CHARGES = { brokerage: 20, stt_sell: 0.0015, exch: 0.0003553, sebi: 10 / 1e7, stamp_buy: 0.00003, gst: 0.18 };
+export interface LegCharges { brokerage: number; stt: number; exch: number; sebi: number; stamp: number; gst: number; total: number }
+/** Charges for one leg (buy or sell) on `premium` = price × qty. */
+export function legCharges(premium: number, side: "BUY" | "SELL", c = CHARGES): LegCharges {
+  const brokerage = premium > 0 ? c.brokerage : 0, exch = premium * c.exch, sebi = premium * c.sebi;
+  const stt = side === "SELL" ? premium * c.stt_sell : 0, stamp = side === "BUY" ? premium * c.stamp_buy : 0;
+  const gst = c.gst * (brokerage + exch + sebi);
+  return { brokerage, stt: r2(stt), exch: r2(exch), sebi: r2(sebi), stamp: r2(stamp), gst: r2(gst), total: r2(brokerage + exch + sebi + stt + stamp + gst) };
+}
+/** Total charges of a closed practice trade at `exit` (real formula when the trade has buy_charges, else the flat cost). */
+export function tradeCharges(t: Pick<PTrade, "qty" | "entry_price" | "buy_charges">, exit: number, r: PracticeRules = PRACTICE_DEFAULTS): number {
+  if (t.buy_charges == null) return r.cost;
+  return r2(t.buy_charges + legCharges(exit * t.qty, "SELL").total);
+}
+/** P&L of a practice trade closed at `exit`, after charges. */
+export const tradePnl = (t: Pick<PTrade, "qty" | "entry_price" | "buy_charges">, exit: number, r: PracticeRules = PRACTICE_DEFAULTS) =>
+  Math.round((exit - t.entry_price) * t.qty - tradeCharges(t, exit, r));
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
@@ -35,10 +58,10 @@ export function practiceAccount(trades: PTrade[], r: PracticeRules = PRACTICE_DE
   return { balance, in_use: Math.round(inUse), available: Math.round(balance - inUse) };
 }
 
-/** Why a new practice trade is refused (null = allowed): only when its premium + charges exceed the available balance. */
-export function practiceGate(all: PTrade[], cost: number, r: PracticeRules = PRACTICE_DEFAULTS): string | null {
+/** Why a new practice trade is refused (null = allowed): only when its premium + buy charges exceed the available balance. */
+export function practiceGate(all: PTrade[], cost: number, r: PracticeRules = PRACTICE_DEFAULTS, charges = r.cost): string | null {
   const a = practiceAccount(all, r);
-  if (cost + r.cost > a.available) return `not enough paper balance: this trade needs ₹${Math.round(cost + r.cost).toLocaleString("en-IN")}, available ₹${a.available.toLocaleString("en-IN")}`;
+  if (cost + charges > a.available) return `not enough paper balance: this trade needs ₹${Math.round(cost + charges).toLocaleString("en-IN")}, available ₹${a.available.toLocaleString("en-IN")}`;
   return null;
 }
 
@@ -57,7 +80,7 @@ export function trailSl(t: PTrade, high: number): number {
 export function practiceTick(t: PTrade, ltp: number, r: PracticeRules = PRACTICE_DEFAULTS) {
   const high = Math.max(t.high_water, ltp);
   const sl = trailSl({ ...t, high_water: high }, high);
-  const pnl = (p: number) => Math.round((p - t.entry_price) * t.qty - r.cost);
+  const pnl = (p: number) => tradePnl(t, p, r);
   if (t.sl_pts > 0 && ltp <= sl) return { high, sl, exit: { status: sl > t.entry_price ? "TRAIL" : sl === t.entry_price ? "BREAKEVEN" : "SL", price: r2(ltp - r.slippage), pnl: pnl(ltp - r.slippage) } };
   if (t.tgt_pts > 0 && ltp >= t.target_price) return { high, sl, exit: { status: "TARGET", price: r2(ltp - r.slippage), pnl: pnl(ltp - r.slippage) } };
   return { high, sl, exit: null };

@@ -45,3 +45,14 @@ Deno.test("backup watcher: alerts once, locks at the loss cap only when flat; ta
   const win = { date: "2026-11-30", alerts: [] as string[] };
   eq(guardStep(win, [{ instrument_token: "BSE_FO|9", quantity: 0, pnl: 1550 }], cfg).lockNow, false); // target only alerts (no profit cap)
 });
+
+Deno.test("real charges: 3 lots NIFTY PE 195 × 198.30, round trip at the same price", async () => {
+  const { legCharges, tradeCharges, tradePnl } = await import("../functions/_shared/practice.ts");
+  const buy = legCharges(195 * 198.3, "BUY"), sell = legCharges(195 * 198.3, "SELL");
+  eq(buy.total, 41.02); // ₹20 + exch 13.74 + SEBI 0.04 + stamp 1.16 + GST 6.08 (sell leg ₹97.86: STT 0.15% = ₹58)
+  eq(sell.stt, 58.0);
+  const t = { qty: 195, entry_price: 198.3, buy_charges: buy.total };
+  eq(tradeCharges(t, 198.3), Math.round((buy.total + sell.total) * 100) / 100);
+  eq(tradePnl(t, 208.3), Math.round(1950 - buy.total - legCharges(195 * 208.3, "SELL").total));
+  eq(tradeCharges({ qty: 195, entry_price: 198.3, buy_charges: null }, 198.3), 60); // old trades: flat ₹60
+});

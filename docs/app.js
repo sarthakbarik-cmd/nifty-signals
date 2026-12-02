@@ -1,6 +1,6 @@
 // Dashboard: Today (levels, Phase 2) and Data (candles, Phase 1) — Supabase edition.
 // Reads tables through owner-only RLS and calls the `api` Edge Function. No order actions anywhere.
-import { LiveChart, LiveFeed } from "./live.js?v=20261202f"; // ?v= : bump with index.html so files always match
+import { LiveChart, LiveFeed } from "./live.js?v=20261202h"; // ?v= : bump with index.html so files always match
 const { supabaseUrl, supabaseKey } = window.NIFTY_CONFIG;
 const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
 
@@ -796,6 +796,7 @@ const PC = { chart: null, key: null, src: store.get("pc-src", "idx"), tf: Number
 segInit("pc-src", "src", PC.src, (v) => { PC.src = v; store.set("pc-src", v); pcLoad(); });
 segInit("pc-tf", "tf", PC.tf, (v) => { PC.tf = +v; store.set("pc-tf", v); PC.chart?.setTf(PC.tf); });
 async function pcLoad(force = false) {
+  if (P.replayOn) { P.replayOn = false; PC.key = null; }
   if (P.closed) return pcLoadClosed();
   if (!window.LightweightCharts || !P.unders) return;
   const idx = P.unders[P.u]?.key, key = PC.src === "opt" && P.sel ? P.sel.key : idx;
@@ -817,7 +818,8 @@ function pcTrades() {
   if (P.closed) { PC.chart.drawTrade(null); PC.chart.drawGuide(null); PC.chart.setMarkers(P.review ?? []); return; }
   const mine = P.trades.filter((t) => t.instrument_key === PC.key);
   const open = mine.find((t) => t.status === "OPEN");
-  PC.chart.drawTrade(open ? { entry: open.entry_price, sl: open.sl_price, target: open.target_price, trailing: open.trail && open.sl_price !== open.entry_price - open.sl_pts } : null);
+  if (P.replayOn) return;
+  PC.chart.drawTrade(open ? { entry: open.entry_price, sl: open.sl_pts > 0 ? open.sl_price : null, target: open.tgt_pts > 0 ? open.target_price : null, trailing: open.trail && open.sl_price !== open.entry_price - open.sl_pts } : null);
   // Signal Desk alerts (today) on the Nifty index chart, or on the chart of the option an alert suggested
   const sig = (P.sig ?? []).filter((a) => PC.key === NIFTY_KEY || (a.option_key && a.option_key === PC.key));
   PC.chart.setMarkers([...mine.flatMap((t) => [{ time: t.entry_at, text: "Buy", kind: "buy" },
@@ -831,10 +833,14 @@ function pcTrades() {
 let ladderPaint = false;
 function ladderTick(t) {
   const btns = P.ladder.get(t.key);
-  if (btns) for (const b of btns) { b.textContent = num(t.ltp); b.dataset.l = t.ltp; }
-  if (P.sel && t.key === P.sel.key) { P.sel.ltp = t.ltp; if (!ladderPaint) { ladderPaint = true; requestAnimationFrame(() => { ladderPaint = false; renderTicket(); }); } }
-  if (P.unders && t.key === P.unders[P.u]?.key) $("p-spot").textContent = `${P.u} ${num(t.ltp)} · lot ${P.lot} · live`;
+  if (btns) for (const b of btns) { const v = b.querySelector(".v"); if (v) v.textContent = num(t.ltp); b.dataset.l = t.ltp; const c = b.querySelector(".c"); if (c && b.dataset.cp) chgInto(c, t.ltp, +b.dataset.cp); }
+  if (P.sel && t.key === P.sel.key) P.sel.ltp = t.ltp;
+  const open = P.trades.find((x) => x.status === "OPEN" && x.instrument_key === t.key);
+  if (open) open.last_price = t.ltp;
+  if ((P.sel && t.key === P.sel.key) || open) { if (!ladderPaint) { ladderPaint = true; requestAnimationFrame(() => { ladderPaint = false; renderTicket(); pdLive(); }); } }
+  if (P.unders && t.key === P.unders[P.u]?.key) { $("p-spot").textContent = `Spot ${num(t.ltp)} · lot ${P.lot} · live`; $("pd-spot").textContent = num(t.ltp); P.spot = t.ltp; }
 }
+const chgInto = (el, ltp, cp) => { if (!(cp > 0) || ltp == null) { el.textContent = ""; return; } const p = ((ltp - cp) / cp) * 100; el.textContent = `${p >= 0 ? "+" : ""}${p.toFixed(1)}%`; el.className = `c ${p >= 0 ? "up" : "down"}`; };
 const istHm = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
 const marketOpen = () => { const d = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" }); const t = istHm(); return !["Sat", "Sun"].includes(d) && t >= "09:15" && t <= "15:30"; };
 const rs = (x) => `${x < 0 ? "−" : x > 0 ? "+" : ""}₹${Math.round(Math.abs(x)).toLocaleString("en-IN")}`;
@@ -846,6 +852,7 @@ async function practiceIsClosed() {
 }
 async function practiceOpen() {
   protectRefresh();
+  pdTab(PT.tab);
   P.closed = await practiceIsClosed();
   if (P.closed) return practiceClosed();
   if (P.review) { P.review = null; PC.key = null; $("pc-msg").textContent = ""; } // closed → open: reload the live chart
@@ -889,9 +896,9 @@ async function practiceClosed() {
   // check every 30 s whether the market has opened
   P.timer = setInterval(() => { if (!document.hidden && marketOpen()) practiceOpen(); }, 30_000);
 }
-async function pcLoadClosed() {
+async function pcLoadClosed(replay = null) {
   if (!window.LightweightCharts) return;
-  const today = istToday(), wk = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
+  const today = replay ?? istToday(), wk = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
   const want = P.unders?.[P.u]?.key ?? NIFTY_KEY;
   let key = want, day = null, candles = [], note = PC.src === "opt" ? "Option charts are live-only — showing the index. " : "";
   const fromUpstox = async (k) => {
@@ -900,11 +907,11 @@ async function pcLoadClosed() {
     return last ? { day: last, candles: c.filter((x) => x.t.slice(0, 10) === last) } : null;
   };
   try {
-    if (want === NIFTY_KEY) {
+    if (want === NIFTY_KEY || replay) {
       const row = await one(sb.from("candles_1m").select("date,candles").lte("date", today).order("date", { ascending: false }).limit(1));
       if (row) { day = row.date; candles = row.candles; }
       // after today's close, before the evening save: today's candles from Upstox (only while logged in)
-      if (day !== today && !["Sat", "Sun"].includes(wk) && istHm() >= "15:30") { try { const u = await fromUpstox(NIFTY_KEY); if (u && u.day > (day ?? "")) ({ day, candles } = u); } catch { /* not logged in */ } }
+      if (!replay && day !== today && !["Sat", "Sun"].includes(wk) && istHm() >= "15:30") { try { const u = await fromUpstox(NIFTY_KEY); if (u && u.day > (day ?? "")) ({ day, candles } = u); } catch { /* not logged in */ } }
     } else {
       try { ({ day, candles } = (await fromUpstox(want)) ?? {}); } catch { /* not logged in */ }
       if (!day) {
@@ -918,7 +925,7 @@ async function pcLoadClosed() {
   PC.key = key;
   PC.chart.setCandles(candles.map((c) => ({ t: c.t, o: c.o, h: c.h, l: c.l, c: c.c })));
   const name = key === NIFTY_KEY ? "NIFTY" : P.u;
-  $("pc-title").textContent = `${name} · last session · ${fmtDay(day)}`;
+  $("pc-title").textContent = `${name} · ${replay ? "replay" : "last session"} · ${fmtDay(day)}`;
   // review markers: that day's practice trades on this index, and (Nifty) that day's Signal Desk alerts
   const review = [];
   try {
@@ -936,7 +943,9 @@ async function pcLoadClosed() {
     }
   } catch (e) { console.warn(e); }
   P.review = review;
-  $("pc-msg").textContent = `${note}Market closed — reviewing ${fmtDay(day)}${review.length ? "" : " (no practice trades or alerts that day)"}. Live chart returns at 09:15.`;
+  $("pc-msg").textContent = replay ? `Replay of ${fmtDay(day)}${review.length ? "" : " (no practice trades or alerts that day)"}. ${P.closed ? "" : "Tap ↻ on the chain or switch Index/Option to go back to live."}`
+    : `${note}Market closed — reviewing ${fmtDay(day)}${review.length ? "" : " (no practice trades or alerts that day)"}. Live chart returns at 09:15.`;
+  if (replay) { PC.chart.drawTrade(null); PC.chart.drawGuide(null); PC.chart.setMarkers(review); P.replayOn = true; return; }
   pcTrades();
 }
 function practiceStop() { if (P.timer) clearInterval(P.timer); P.timer = null; }
@@ -951,14 +960,16 @@ async function practiceRefresh() {
   P.busy = true; P.last = Date.now();
   try {
     const r = await trader("chain", { u: P.u, expiry: P.expiry });
-    $("p-spot").textContent = `${P.u} ${num(r.spot)} · lot ${P.lot} · updated ${istHm()}`;
+    $("p-spot").textContent = `Spot ${num(r.spot)} · lot ${P.lot} · updated ${istHm()}`;
+    P.spot = r.spot; if (P.u === "NIFTY" || !$("pd-spot").dataset.idx) $("pd-spot").textContent = num(r.spot);
     const atm = r.rows.reduce((a, x) => (Math.abs(x.strike - r.spot) < Math.abs(a.strike - r.spot) ? x : a), r.rows[0] ?? { strike: 0 });
-    $("p-ladder").innerHTML = `<div class="table-wrap"><table class="signals ladder-p"><tr><th>CE</th><th>Strike</th><th>PE</th></tr>
-      ${r.rows.map((x) => `<tr class="${x.strike === atm.strike ? "atm" : ""}">
-        <td><button class="ltp" data-k="${esc(x.ce.key)}" data-s="${x.strike}" data-t="CE" data-l="${x.ce.ltp ?? ""}">${num(x.ce.ltp)}</button></td>
-        <td><b>${num(x.strike, 0)}</b></td>
-        <td><button class="ltp" data-k="${esc(x.pe.key)}" data-s="${x.strike}" data-t="PE" data-l="${x.pe.ltp ?? ""}">${num(x.pe.ltp)}</button></td></tr>`).join("")}
-    </table></div>`;
+    const cell = (o, x, side) => { const itm = side === "CE" ? x.strike < r.spot : x.strike > r.spot;
+      return `<button class="ltp${itm ? " itm" : ""}${P.sel?.key === o.key ? " sel" : ""}" data-k="${esc(o.key)}" data-s="${x.strike}" data-t="${side}" data-l="${o.ltp ?? ""}" data-cp="${o.cp ?? ""}">
+        <b class="v">${num(o.ltp)}</b><small class="c"></small></button>`; };
+    $("p-ladder").innerHTML = `<table class="chain"><tr><th>Call</th><th>Strike</th><th>Put</th></tr>
+      ${r.rows.map((x) => `<tr class="${x.strike === atm.strike ? "atm" : ""}"><td>${cell(x.ce, x, "CE")}</td>
+        <td class="s">${num(x.strike, 0)}${x.strike === atm.strike ? "<small>ATM</small>" : ""}</td><td>${cell(x.pe, x, "PE")}</td></tr>`).join("")}</table>`;
+    document.querySelectorAll("#p-ladder button.ltp").forEach((b) => chgInto(b.querySelector(".c"), +b.dataset.l, +b.dataset.cp));
     // when the ladder scrolls in its own box (iPad / laptop layout), keep the at-the-money strike in view once per expiry
     const box = $("p-ladder"), atmRow = box.querySelector("tr.atm");
     if (atmRow && box.scrollHeight > box.clientHeight + 4 && P.centered !== `${P.u}@${P.expiry}`) {
@@ -968,67 +979,273 @@ async function practiceRefresh() {
     const keys = new Map();
     document.querySelectorAll("#p-ladder .ltp").forEach((b) => {
       if (b.dataset.k) keys.set(b.dataset.k, [...(keys.get(b.dataset.k) ?? []), b]);
-      b.onclick = () => { P.sel = { key: b.dataset.k, strike: +b.dataset.s, side: b.dataset.t, ltp: +b.dataset.l }; renderTicket(); if (PC.src === "opt") pcLoad(); };
+      b.onclick = () => { P.sel = { key: b.dataset.k, strike: +b.dataset.s, side: b.dataset.t, ltp: +b.dataset.l, cp: +b.dataset.cp || null };
+        document.querySelectorAll("#p-ladder button.ltp.sel").forEach((x) => x.classList.remove("sel")); b.classList.add("sel");
+        renderTicket(); sheet(true); if (PC.src === "opt") pcLoad(); };
     });
-    const gone = [...P.ladder.keys()].filter((k) => !keys.has(k) && k !== PC.key && k !== P.sel?.key);
+    const gone = [...P.ladder.keys()].filter((k) => !keys.has(k) && k !== PC.key && k !== P.sel?.key && !P.trades.some((t) => t.status === "OPEN" && t.instrument_key === k));
     if (gone.length) feed.unsubscribe(gone);
     P.ladder = keys;
-    feed.subscribe([...keys.keys(), P.unders[P.u].key, ...(P.sel ? [P.sel.key] : [])], "ltpc");
+    feed.subscribe([...keys.keys(), P.unders[P.u].key, ...(P.sel ? [P.sel.key] : []), ...P.trades.filter((t) => t.status === "OPEN").map((t) => t.instrument_key)], "ltpc");
     if (P.sel) { const row = r.rows.find((x) => x.ce.key === P.sel.key || x.pe.key === P.sel.key); if (row) P.sel.ltp = (P.sel.side === "CE" ? row.ce : row.pe).ltp; renderTicket(); }
     renderPracticeState(r.state);
   } catch (e) { $("p-msg").textContent = e.message; }
   finally { P.busy = false; }
 }
+// ---------- charges (same formula as supabase/functions/_shared/practice.ts — Upstox index options, rates from Mar/Apr 2026)
+const CHG = { brokerage: 20, stt_sell: 0.0015, exch: 0.0003553, sebi: 10 / 1e7, stamp_buy: 0.00003, gst: 0.18 };
+const r2 = (x) => Math.round(x * 100) / 100;
+function legCharges(premium, side) {
+  const brokerage = premium > 0 ? CHG.brokerage : 0, exch = premium * CHG.exch, sebi = premium * CHG.sebi;
+  const stt = side === "SELL" ? premium * CHG.stt_sell : 0, stamp = side === "BUY" ? premium * CHG.stamp_buy : 0, gst = CHG.gst * (brokerage + exch + sebi);
+  return { brokerage, stt, exch, sebi, stamp, gst, total: r2(brokerage + exch + sebi + stt + stamp + gst) };
+}
+const tradeCharges = (t, exit) => t.buy_charges == null ? 60 : r2(t.buy_charges + legCharges(exit * t.qty, "SELL").total);
+const openPnl = (t) => Math.round(((t.last_price ?? t.entry_price) - t.entry_price) * t.qty - tradeCharges(t, t.last_price ?? t.entry_price));
+const SLIP = 0.5; // paper fills: entry at LTP + 0.5, exit at LTP − 0.5
 function renderTicket() {
-  const lots = +$("p-lots").value || 1, sl = +$("p-sl").value, tgt = +$("p-tgt").value, qty = lots * (P.lot || 0);
-  $("p-buy").disabled = !P.sel;
-  $("p-sel").innerHTML = P.sel ? `<b>${P.u} ${num(P.sel.strike, 0)} ${P.sel.side}</b> · ${esc(fmtDay(P.expiry))} · live ₹${num(P.sel.ltp)}` : "Tap a CE or PE price above to choose a contract.";
-  $("p-preview").textContent = P.sel
-    ? [`Qty ${qty} · needs ≈ ₹${Math.round(P.sel.ltp * qty).toLocaleString("en-IN")}`,
-       sl > 0 ? `SL ₹${num(P.sel.ltp - sl)} (risk ≈ ₹${Math.round(sl * qty + 60).toLocaleString("en-IN")})` : "no SL",
-       tgt > 0 ? `Target ₹${num(P.sel.ltp + tgt)} (≈ +₹${Math.round(tgt * qty).toLocaleString("en-IN")})` : "no target",
-       sl > 0 && $("p-trail").checked ? "trailing on" : ""].filter(Boolean).join(" · ") : "";
+  const lots = Math.max(1, Math.min(100, Math.floor(+$("p-lots").value || 1))), sl = +$("p-sl").value, tgt = +$("p-tgt").value, qty = lots * (P.lot || 0);
+  const can = Boolean(P.sel) && !P.closed;
+  $("p-buy").disabled = !can;
+  $("p-qty").textContent = P.lot ? `= ${qty} qty` : "";
+  if (!P.sel) {
+    $("p-sel").textContent = P.closed ? "Paper trades open at 09:15." : "Tap a CE or PE price to choose a contract";
+    $("p-sel-sub").textContent = ""; $("p-sel-ltp").textContent = ""; $("p-sel-chg").textContent = "";
+    $("p-preview").innerHTML = ""; $("p-breakdown").classList.add("hidden"); $("p-buy").textContent = "Paper Buy"; $("p-sl-px").textContent = $("p-tgt-px").textContent = "";
+    return;
+  }
+  const entry = r2(P.sel.ltp + SLIP), prem = entry * qty, buy = legCharges(prem, "BUY"), need = prem + buy.total;
+  const avail = P.account?.available ?? null, rt = (x) => r2(buy.total + legCharges(x * qty, "SELL").total);
+  const be = r2(entry + rt(entry) / Math.max(1, qty)), atSl = sl > 0 ? Math.round(-sl * qty - rt(entry - sl)) : null, atTg = tgt > 0 ? Math.round(tgt * qty - rt(entry + tgt)) : null;
+  $("p-sel").textContent = `${P.u} ${num(P.sel.strike, 0)} ${P.sel.side}`;
+  $("p-sel-sub").textContent = `${fmtDay(P.expiry)} · lot ${P.lot} · paper`;
+  $("p-sel-ltp").textContent = `₹${num(P.sel.ltp)}`;
+  chgInto($("p-sel-chg"), P.sel.ltp, P.sel.cp ?? 0);
+  $("p-sl-px").textContent = sl > 0 ? `→ ₹${num(entry - sl)}` : "no SL"; $("p-tgt-px").textContent = tgt > 0 ? `→ ₹${num(entry + tgt)}` : "no target";
+  const R = (x) => `₹${Math.round(x).toLocaleString("en-IN")}`;
+  $("p-preview").innerHTML = `
+    <div class="row-sb"><span>Premium (${qty} × ₹${num(entry)})</span><b>${R(prem)}</b></div>
+    <div class="row-sb"><span>Buy charges</span><span>${R(buy.total)}</span></div>
+    <div class="row-sb tot"><span>Capital required</span><span>${R(need)}</span></div>
+    ${avail != null ? `<div class="row-sb hint"><span>Available after</span><span class="${avail - need < 0 ? "down" : ""}">${avail - need < 0 ? "not enough — " : ""}${R(avail - need)}</span></div>` : ""}
+    <div class="row-sb sep"><span>Round-trip charges (est.)</span><b>${R(rt(entry))}</b></div>
+    <div class="row-sb hint"><span>Break-even</span><span>₹${num(be)} · +${num(be - entry)} pt</span></div>
+    ${atSl != null || atTg != null ? `<div class="row-sb"><span>At SL / at target</span><span>${atSl != null ? `<b class="down">${rs(atSl)}</b>` : "–"} · ${atTg != null ? `<b class="up">${rs(atTg)}</b>` : "–"}</span></div>` : ""}`;
+  const sell = legCharges(prem, "SELL");
+  $("p-breakdown").classList.remove("hidden");
+  $("p-breakdown-body").innerHTML = `<table><tr><td></td><td>Buy</td><td>Sell (at same price)</td></tr>
+    ${[["Brokerage", "brokerage"], ["STT", "stt"], ["Exchange", "exch"], ["GST", "gst"], ["Stamp duty", "stamp"], ["SEBI", "sebi"]].map(([l, k]) => `<tr><td>${l}</td><td>₹${num(buy[k])}</td><td>₹${num(sell[k])}</td></tr>`).join("")}
+    <tr><td><b>Total</b></td><td><b>₹${num(buy.total)}</b></td><td><b>₹${num(sell.total)}</b></td></tr></table>`;
+  $("p-buy").textContent = `Paper Buy · ${R(need)}`;
+  if (avail != null && avail - need < 0) $("p-buy").disabled = true;
 }
 ["p-lots", "p-sl", "p-tgt", "p-trail"].forEach((id) => ($(id).oninput = renderTicket));
+$("p-lots-dn").onclick = () => { $("p-lots").value = Math.max(1, (+$("p-lots").value || 1) - 1); renderTicket(); };
+$("p-lots-up").onclick = () => { $("p-lots").value = Math.min(100, (+$("p-lots").value || 1) + 1); renderTicket(); };
+// phone: the order form is a bottom sheet
+const isPhone = () => window.matchMedia("(max-width: 760px)").matches;
+function sheet(open) {
+  const on = open && isPhone() && Boolean(P.sel);
+  $("p-ticket-card").classList.toggle("open", on); $("sheet-dim").classList.toggle("hidden", !on);
+}
+$("sheet-dim").onclick = () => sheet(false);
+$("p-sheet-close").onclick = () => sheet(false);
+let toastTimer;
+function toast(msg, err = false) {
+  const t = $("toast"); t.textContent = msg; t.className = `toast${err ? " err" : ""}`;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), err ? 6000 : 3500);
+}
+$("pc-fold").onclick = () => { const c = $("pc-fold").closest(".card"), f = !c.classList.contains("folded"); c.classList.toggle("folded", f); $("pc-fold").textContent = f ? "▸" : "▾"; $("pc-fold").setAttribute("aria-expanded", String(!f)); store.set("pc-fold", f ? "1" : "0"); };
+if (store.get("pc-fold", "0") === "1") $("pc-fold").click();
 $("p-u").onchange = async () => { P.u = $("p-u").value; P.sel = null; if (P.closed) return pcLoad(); await loadExpiries(); practiceRefresh(); pcLoad(); };
 $("p-exp").onchange = () => { P.expiry = $("p-exp").value; P.sel = null; renderTicket(); practiceRefresh(); if (PC.src === "opt") pcLoad(); };
-$("p-refresh").onclick = practiceRefresh;
+$("p-refresh").onclick = () => { practiceRefresh(); if (P.replayOn) pcLoad(true); };
 $("p-buy").onclick = async () => {
   if (!P.sel) return;
-  $("p-buy").disabled = true; $("p-msg").textContent = "Placing paper trade…";
+  $("p-buy").disabled = true; $("p-msg").textContent = "";
+  const lots = +$("p-lots").value, name = `${num(P.sel.strike, 0)} ${P.sel.side}`;
   try {
-    const st = await trader("place", { u: P.u, key: P.sel.key, lots: +$("p-lots").value, tgt_pts: +$("p-tgt").value || 0, sl_pts: +$("p-sl").value || 0, trail: $("p-trail").checked });
-    $("p-msg").textContent = "📝 Paper trade opened."; renderPracticeState(st);
-  } catch (e) { $("p-msg").textContent = `⛔ ${e.message}`; }
+    const st = await trader("place", { u: P.u, key: P.sel.key, lots, tgt_pts: +$("p-tgt").value || 0, sl_pts: +$("p-sl").value || 0, trail: $("p-trail").checked });
+    renderPracticeState(st); sheet(false);
+    const t = (st.trades ?? []).filter((x) => x.status === "OPEN").pop();
+    toast(`✅ Bought ${lots} lot ${P.u} ${name}${t ? ` @ ₹${num(t.entry_price)}` : ""}`);
+  } catch (e) { toast(`⛔ ${e.message}`, true); }
   finally { renderTicket(); }
 };
+// ---------- Practice Desk sub-tabs: Trade · Positions · Orders · History · Funds (owner, 2 Dec 2026)
+const PT = { tab: store.get("pd-tab", "trade"), ordF: "all", range: "month" };
+function pdTab(name, load = true) {
+  PT.tab = name; store.set("pd-tab", name);
+  document.querySelectorAll("#pd-tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.pt === name); b.setAttribute("aria-selected", String(b.dataset.pt === name)); });
+  for (const t of ["trade", "pos", "orders", "hist", "funds"]) $(`pt-${t}`).classList.toggle("hidden", t !== name);
+  if (name !== "trade") sheet(false);
+  if (!load) return;
+  if (name === "hist") loadHistory();
+  if (name === "funds") loadFunds();
+  if (name === "trade" && PC.chart) setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
+}
+document.querySelectorAll("#pd-tabs button").forEach((b) => (b.onclick = () => pdTab(b.dataset.pt)));
+document.querySelectorAll("#ord-filter button").forEach((b) => (b.onclick = () => { PT.ordF = b.dataset.f; document.querySelectorAll("#ord-filter button").forEach((x) => x.classList.toggle("on", x === b)); renderOrders(); }));
+document.querySelectorAll("#hist-range button").forEach((b) => (b.onclick = () => { PT.range = b.dataset.r; document.querySelectorAll("#hist-range button").forEach((x) => x.classList.toggle("on", x === b)); loadHistory(); }));
+const hmIst = (iso) => new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+const holdMin = (t) => t.exit_at ? Math.max(0, Math.round((Date.parse(t.exit_at) - Date.parse(t.entry_at)) / 60000)) : null;
+const EXIT_TXT = { SL: "SL hit", TARGET: "target hit", TRAIL: "trailing SL", BREAKEVEN: "breakeven (trail)", MANUAL: "closed by you", TIME: "15:15 auto-exit", CAP: "cap" };
+const contractName = (t) => `${t.underlying ?? ""} ${num(t.strike, 0)} ${t.side ?? ""}`.trim();
+/** Header numbers + live P&L on open positions (called on every price tick, throttled). */
+function pdLive() {
+  const open = P.trades.filter((t) => t.status === "OPEN"), openP = open.reduce((a, t) => a + openPnl(t), 0);
+  const today = (P.realised ?? 0) + openP;
+  $("pd-today").textContent = rs(today); $("pd-today").className = today >= 0 ? "up" : "down";
+  $("pd-avail").textContent = P.account ? `₹${num(P.account.available, 0)}` : "–";
+  $("pd-npos").textContent = open.length; $("pd-npos").classList.toggle("hidden", !open.length);
+  $("pos-open").textContent = open.length ? rs(openP) : "–"; $("pos-open").className = `big-num ${openP >= 0 ? "up" : "down"}`;
+  $("pos-use").textContent = `${open.length} open${P.account ? ` · ₹${num(P.account.in_use, 0)} in use` : ""}`;
+  $("pos-real").textContent = `Realised today ${rs(P.realised ?? 0)}`;
+  for (const t of open) {
+    const card = document.querySelector(`.pos-card[data-id="${t.id}"]`); if (!card) continue;
+    const pl = openPnl(t); card.querySelector(".pl").textContent = rs(pl); card.querySelector(".pl").className = `pl ${pl >= 0 ? "up" : "down"}`;
+    card.querySelector(".ltp").textContent = num(t.last_price);
+    const m = card.querySelector(".pos-bar i"); if (m) m.style.left = `${barPos(t)}%`;
+  }
+  const strip = $("pd-strip");
+  strip.innerHTML = open.length ? `<section class="card strip"><span class="hint">Open</span><span class="grow">${open.map((t) => `<b>${esc(contractName(t))}</b> · ${t.lots} lot · avg ${num(t.entry_price)} · <b class="${openPnl(t) >= 0 ? "up" : "down"}">${rs(openPnl(t))}</b>`).join("<br>")}</span>
+    <button class="danger" data-act="exit-all">Exit${open.length > 1 ? " all" : ""}</button></section>` : "";
+  strip.querySelector("[data-act=exit-all]")?.addEventListener("click", exitAll);
+}
+const barPos = (t) => { const lo = t.sl_pts > 0 ? t.sl_price : t.entry_price * 0.9, hi = t.tgt_pts > 0 ? t.target_price : t.entry_price * 1.1;
+  return Math.max(0, Math.min(100, ((t.last_price - lo) / Math.max(0.01, hi - lo)) * 100)); };
+function renderPositions() {
+  const open = P.trades.filter((t) => t.status === "OPEN");
+  $("p-exit-all").classList.toggle("hidden", open.length < 2);
+  $("p-trades").innerHTML = open.length ? open.map((t) => {
+    const be = r2(t.entry_price + tradeCharges(t, t.entry_price) / t.qty), lo = t.sl_pts > 0 ? t.sl_price : t.entry_price * 0.9, hi = t.tgt_pts > 0 ? t.target_price : t.entry_price * 1.1;
+    const bePct = Math.max(0, Math.min(100, ((be - lo) / Math.max(0.01, hi - lo)) * 100));
+    return `<section class="card pos-card" data-id="${t.id}">
+      <div class="row-sb"><div><div class="t">${esc(contractName(t))}</div><div class="m">${esc(fmtDay(t.expiry))} · ${t.lots} lot · ${t.qty} qty · ${hmIst(t.entry_at)}</div></div><div class="pl">–</div></div>
+      <div class="nums"><span><span class="hint">Avg</span> <b>${num(t.entry_price)}</b></span><span><span class="hint">LTP</span> <b class="ltp">${num(t.last_price)}</b></span><span><span class="hint">B/E</span> <b>${num(be)}</b></span></div>
+      <div class="pos-bar" style="--be:${bePct}%"><i style="left:${barPos(t)}%"></i></div>
+      <div class="row-sb hint"><span>${t.sl_pts > 0 ? `SL ${num(t.sl_price)}${t.trail ? " (trailing)" : ""}` : "no SL"}</span><span>${t.tgt_pts > 0 ? `Target ${num(t.target_price)}` : "no target"}</span></div>
+      <form class="pos-edit hidden" data-id="${t.id}">
+        <label>Stop-loss price<input type="number" step="0.05" min="0" name="sl" value="${t.sl_pts > 0 ? t.sl_price : ""}" placeholder="none" inputmode="decimal"></label>
+        <label>Target price<input type="number" step="0.05" min="0" name="tg" value="${t.tgt_pts > 0 ? t.target_price : ""}" placeholder="none" inputmode="decimal"></label>
+        <label class="p-check"><input type="checkbox" name="trail" ${t.trail ? "checked" : ""}> Trail SL</label>
+        <button type="submit" class="primary">Save</button><button type="button" data-act="cancel">Cancel</button>
+      </form>
+      <div class="row-sb"><button data-act="edit">Edit SL / target</button><button class="danger" data-act="exit">Exit</button></div>
+    </section>`; }).join("") : `<section class="card"><p class="hint">No open positions. Pick a contract on the Trade tab.</p></section>`;
+  document.querySelectorAll(".pos-card").forEach((c) => {
+    const id = +c.dataset.id, form = c.querySelector(".pos-edit");
+    c.querySelector("[data-act=exit]").onclick = async (e) => {
+      e.target.disabled = true;
+      try { const st = await trader("close", { id }); const t = (st.trades ?? []).find((x) => x.id === id); renderPracticeState(st); toast(`Closed ${contractName(t ?? {})} · ${t ? rs(t.pnl_rs ?? 0) : ""}`); }
+      catch (err) { toast(`⛔ ${err.message}`, true); e.target.disabled = false; }
+    };
+    c.querySelector("[data-act=edit]").onclick = () => form.classList.toggle("hidden");
+    form.querySelector("[data-act=cancel]").onclick = () => form.classList.add("hidden");
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      try { renderPracticeState(await trader("modify", { id, sl_price: +form.sl.value || 0, target_price: +form.tg.value || 0, trail: form.trail.checked })); toast("✅ SL / target updated"); }
+      catch (err) { toast(`⛔ ${err.message}`, true); }
+    };
+  });
+  pdLive();
+}
+async function exitAll() {
+  const n = P.trades.filter((t) => t.status === "OPEN").length;
+  if (n > 1 && !confirm(`Exit all ${n} open practice positions at market?`)) return;
+  try { const st = await trader("close_all"); renderPracticeState(st); toast(`Closed ${n} position${n === 1 ? "" : "s"}`); } catch (e) { toast(`⛔ ${e.message}`, true); }
+}
+$("p-exit-all").onclick = exitAll;
+function renderOrders() {
+  const ev = [];
+  for (const t of P.trades) {
+    ev.push({ at: t.entry_at, kind: "in", t });
+    if (t.exit_at) ev.push({ at: t.exit_at, kind: "out", t });
+  }
+  const list = ev.filter((e) => PT.ordF === "all" || e.kind === PT.ordF).sort((a, b) => b.at.localeCompare(a.at));
+  const tone = { SL: "err", TARGET: "ok", TRAIL: "ok", BREAKEVEN: "", MANUAL: "", TIME: "" };
+  $("pd-orders").innerHTML = list.length ? list.map(({ at, kind, t }) => kind === "in"
+    ? `<div class="ord"><span class="tm">${hmIst(at)}</span><div><div class="t">BUY ${esc(contractName(t))} · ${t.lots} lot</div>
+        <div class="m">@ ${num(t.entry_price)}${t.buy_charges != null ? ` · charges ₹${num(t.buy_charges, 0)}` : ""}${t.sl_pts > 0 ? ` · SL ${num(t.sl_pts)} pt` : ""}${t.tgt_pts > 0 ? ` · target ${num(t.tgt_pts)} pt` : ""}${t.trail ? " · trail" : ""}</div></div>
+        <div class="r"><span class="pill ${t.status === "OPEN" ? "warn" : ""}">${t.status === "OPEN" ? "OPEN" : "FILLED"}</span></div></div>`
+    : `<div class="ord"><span class="tm">${hmIst(at)}</span><div><div class="t">SELL ${esc(contractName(t))} · ${t.lots} lot</div>
+        <div class="m">@ ${num(t.exit_price)} · ${EXIT_TXT[t.status] ?? esc(t.status)} · held ${holdMin(t)} min</div></div>
+        <div class="r"><span class="pill ${tone[t.status] ?? ""}">${esc(t.status === "BREAKEVEN" ? "B/E" : t.status)}</span><b class="${(t.pnl_rs ?? 0) >= 0 ? "up" : "down"}">${rs(t.pnl_rs ?? 0)}</b></div></div>`).join("")
+    : `<p class="hint">No orders today.</p>`;
+}
+const PD_FROM = "2026-12-01"; // paper account start (practice_rules.capital_from)
+async function pdAllTrades(from) {
+  return rows(sb.from("practice_trades").select("id,date,underlying,strike,side,lots,qty,entry_at,exit_at,entry_price,exit_price,status,pnl_rs,buy_charges,charges")
+    .gte("date", from).order("entry_at"));
+}
+async function loadHistory() {
+  const today = istToday(), from = PT.range === "week" ? shiftDate(today, -6) : PT.range === "month" ? today.slice(0, 8) + "01" : PD_FROM;
+  let all = [];
+  try { all = (await pdAllTrades([from, PD_FROM].sort().pop())).filter((t) => t.status !== "OPEN"); } catch (e) { $("hist-days").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+  const days = new Map(); for (const t of all) days.set(t.date, [...(days.get(t.date) ?? []), t]);
+  const sum = (l) => l.reduce((a, t) => a + (t.pnl_rs ?? 0), 0), wins = all.filter((t) => (t.pnl_rs ?? 0) > 0).length;
+  const kpi = (l, v, c = "", sub = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  $("hist-kpis").innerHTML = kpi({ week: "Last 7 days", month: "This month", all: "Since start" }[PT.range], rs(sum(all)), sum(all) >= 0 ? "up" : "down") +
+    kpi("Win rate", all.length ? `${Math.round((wins / all.length) * 100)}%` : "–", "", `${wins} of ${all.length} trades`);
+  const maxAbs = Math.max(1, ...[...days.values()].map((l) => Math.abs(sum(l))));
+  $("hist-days").innerHTML = days.size ? [...days.entries()].reverse().map(([d, l]) => { const p = sum(l), w = l.filter((t) => (t.pnl_rs ?? 0) > 0).length;
+    const holds = l.map(holdMin).filter((x) => x != null), avg = holds.length ? Math.round(holds.reduce((a, b) => a + b, 0) / holds.length) : 0;
+    return `<button class="day-row" data-d="${d}"><b>${esc(fmtDay(d))}</b><b class="${p >= 0 ? "up" : "down"}">${rs(p)}</b>
+      <span class="hint">${l.length} trade${l.length === 1 ? "" : "s"} · ${w} won · avg hold ${avg} min</span><span class="hint">›</span>
+      <span class="bar" style="width:${Math.round((Math.abs(p) / maxAbs) * 100)}%;background:color-mix(in srgb, var(${p >= 0 ? "--up" : "--down"}) 35%, transparent)"></span></button>
+      <div class="day-detail hidden" id="dd-${d}">${l.map((t) => `<div class="ord"><span class="tm">${hmIst(t.entry_at)}</span><div><div class="t">${esc(contractName(t))} · ${t.lots} lot</div>
+        <div class="m">${num(t.entry_price)} → ${num(t.exit_price)} · ${EXIT_TXT[t.status] ?? esc(t.status)} · ${holdMin(t)} min</div></div>
+        <div class="r"><b class="${(t.pnl_rs ?? 0) >= 0 ? "up" : "down"}">${rs(t.pnl_rs ?? 0)}</b></div></div>`).join("")}
+        <button data-replay="${d}">Show this day on the chart</button></div>`; }).join("") : `<p class="hint">No closed practice trades in this period.</p>`;
+  document.querySelectorAll(".day-row").forEach((b) => (b.onclick = () => $(`dd-${b.dataset.d}`).classList.toggle("hidden")));
+  document.querySelectorAll("[data-replay]").forEach((b) => (b.onclick = () => { pdTab("trade"); pcReplay(b.dataset.replay); }));
+  // your pattern: first two trades of the day vs the rest, best / weakest hour, how fast stops are hit
+  const pat = [];
+  if (all.length >= 3) {
+    let first = 0, rest = 0; for (const l of days.values()) l.forEach((t, i) => (i < 2 ? (first += t.pnl_rs ?? 0) : (rest += t.pnl_rs ?? 0)));
+    pat.push(`Trades 1–2 of the day: <b class="${first >= 0 ? "up" : "down"}">${rs(first)}</b> · trades 3+: <b class="${rest >= 0 ? "up" : "down"}">${rs(rest)}</b>`);
+    const hrs = new Map(); for (const t of all) { const h = hmIst(t.entry_at).slice(0, 2); hrs.set(h, (hrs.get(h) ?? 0) + (t.pnl_rs ?? 0)); }
+    const hs = [...hrs].sort((a, b) => b[1] - a[1]);
+    if (hs.length > 1) pat.push(`Best hour ${hs[0][0]}:00 (${rs(hs[0][1])}) · weakest ${hs[hs.length - 1][0]}:00 (${rs(hs[hs.length - 1][1])})`);
+    const sls = all.filter((t) => t.status === "SL").map(holdMin).filter((x) => x != null);
+    if (sls.length) { const a = Math.round(sls.reduce((x, y) => x + y, 0) / sls.length); pat.push(`Stop-losses hit after ${a} min on average${a <= 5 ? " — entries may be early, or the SL too tight" : ""}`); }
+    const big = all.filter((t) => t.lots >= 3), small = all.filter((t) => t.lots < 3);
+    if (big.length && small.length) pat.push(`3+ lots: ${rs(sum(big))} (${big.length}) · 1–2 lots: ${rs(sum(small))} (${small.length})`);
+  }
+  $("hist-pattern").innerHTML = pat.map((x) => `• ${x}`).join("<br>");
+}
+async function loadFunds() {
+  let all = [];
+  try { all = await pdAllTrades(PD_FROM); } catch (e) { $("fund-since").textContent = e.message; return; }
+  const cap = P.rules?.capital ?? 50000, closed = all.filter((t) => t.status !== "OPEN"), today = istToday(), m0 = today.slice(0, 8) + "01";
+  const sum = (l) => l.reduce((a, t) => a + (t.pnl_rs ?? 0), 0), bal = cap + sum(closed);
+  $("fund-bal").textContent = `₹${num(bal, 0)}`;
+  $("fund-since").innerHTML = `started ₹${num(cap, 0)} on ${esc(fmtDay(PD_FROM))} · <span class="${bal >= cap ? "up" : "down"}">${bal >= cap ? "+" : ""}${((bal / cap - 1) * 100).toFixed(1)}%</span>`;
+  const byDay = new Map(); for (const t of closed) byDay.set(t.date, (byDay.get(t.date) ?? 0) + (t.pnl_rs ?? 0));
+  let run = cap; const pts = [cap, ...[...byDay.entries()].sort().map(([, p]) => (run += p))];
+  const lo = Math.min(...pts, cap), hi = Math.max(...pts, cap), y = (v) => 70 - ((v - lo) / Math.max(1, hi - lo)) * 60;
+  $("fund-curve").innerHTML = pts.length > 1 ? `<svg viewBox="0 0 300 80" preserveAspectRatio="none"><line x1="0" x2="300" y1="${y(cap)}" y2="${y(cap)}" stroke="var(--line)" stroke-dasharray="4 4"/>
+    <polyline fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke" points="${pts.map((v, i) => `${(i / (pts.length - 1)) * 300},${y(v)}`).join(" ")}"/></svg>` : "";
+  const charges = closed.reduce((a, t) => a + (t.charges ?? (t.buy_charges == null ? 60 : 0)), 0);
+  const kpi = (l, v, c = "", sub = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  const tdy = sum(closed.filter((t) => t.date === today)), mon = sum(closed.filter((t) => t.date >= m0)), all_ = sum(closed);
+  $("p-kpis").innerHTML = [kpi("Available", P.account ? `₹${num(P.account.available, 0)}` : "–"), kpi("In use (open)", P.account ? `₹${num(P.account.in_use, 0)}` : "–"),
+    kpi("P&amp;L today", rs(tdy), tdy >= 0 ? "up" : "down"), kpi("P&amp;L this month", rs(mon), mon >= 0 ? "up" : "down"),
+    kpi("Charges paid", `₹${num(charges, 0)}`, "", `${closed.length} round trip${closed.length === 1 ? "" : "s"}`), kpi("All-time", rs(all_), all_ >= 0 ? "up" : "down")].join("");
+}
+/** History → "Show this day on the chart": that day's saved Nifty candles with its practice trades and alerts. */
+async function pcReplay(day) {
+  P.replayDay = day; PC.key = null;
+  await pcLoadClosed(day);
+}
+pdTab(PT.tab, false);
 function renderPracticeState(st) {
-  P.trades = st.trades ?? []; P.hasOpen = P.trades.some((t) => t.status === "OPEN"); pcTrades();
-  const kpi = (l, v, c = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b></div>`;
-  const ac = st.account ?? { balance: 0, available: 0, in_use: 0 }, cap = st.rules?.capital ?? 50000;
-  $("p-kpis").innerHTML = [
-    kpi("Paper balance", `₹${num(ac.balance, 0)}`, ac.balance >= cap ? "up" : "down"),
-    kpi("Available", `₹${num(ac.available, 0)}`),
-    kpi("P&L today", rs(st.realised), st.realised >= 0 ? "up" : "down"),
-    kpi("Trades today", `${st.trades.length}`),
-  ].join("");
+  P.trades = st.trades ?? []; P.hasOpen = P.trades.some((t) => t.status === "OPEN"); P.account = st.account; P.realised = st.realised ?? 0; P.rules = st.rules;
   $("p-blocked").classList.toggle("hidden", !st.blocked);
   $("p-blocked").textContent = st.blocked ? `🔒 ${st.blocked}` : "";
-  const label = { OPEN: "warn", TARGET: "ok", CAP: "ok", TRAIL: "ok", BREAKEVEN: "", SL: "err", MANUAL: "", TIME: "" };
-  $("p-trades").innerHTML = st.trades.length ? `<div class="table-wrap"><table class="signals">
-    <tr><th>Contract</th><th>Status</th><th>Entry</th><th>LTP / exit</th><th>SL · target</th><th>P&amp;L</th><th></th></tr>
-    ${st.trades.slice().reverse().map((t) => {
-      const px = t.status === "OPEN" ? t.last_price : t.exit_price;
-      const pnl = t.status === "OPEN" ? (t.last_price - t.entry_price) * t.qty : t.pnl_rs;
-      return `<tr><td>${esc(t.symbol ?? "")}<br><span class="hint">${t.lots} lot · ${new Date(t.entry_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false })}${t.trail ? " · trail" : ""}</span></td>
-        <td><span class="pill ${label[t.status] ?? ""}">${esc(t.status)}</span></td><td>₹${num(t.entry_price)}</td><td>₹${num(px)}</td>
-        <td>₹${num(t.sl_price)} · ₹${num(t.target_price)}</td><td class="${pnl >= 0 ? "up" : "down"}"><b>${rs(pnl)}</b></td>
-        <td>${t.status === "OPEN" ? `<button class="p-close" data-id="${t.id}">Close</button>` : ""}</td></tr>`;
-    }).join("")}</table></div>` : `<p class="hint">No practice trades today.</p>`;
-  document.querySelectorAll(".p-close").forEach((b) => (b.onclick = async () => {
-    b.disabled = true;
-    try { renderPracticeState(await trader("close", { id: +b.dataset.id })); } catch (e) { $("p-msg").textContent = e.message; }
-  }));
+  pcTrades(); renderPositions(); renderOrders(); pdLive(); renderTicket();
+  if (!$("pt-funds").classList.contains("hidden")) loadFunds();
+  const kpi = (l, v, c = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b></div>`;
   const g = st.guard ?? {}, day = g.day && g.day.date === st.date ? g.day : null, lim = { ...GUARD_DEFAULTS, ...(g.limits ?? {}) };
   const locked = Boolean(g.lock) || day?.locked_by_app;
   const R = (x) => `₹${num(x, 0)}`;

@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
   <script>try { const t = localStorage.getItem("nd-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <link rel="stylesheet" href="style.css?v=20261202f" />
+  <link rel="stylesheet" href="style.css?v=20261202h" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -145,57 +145,106 @@
 
       <!-- ================= PRACTICE DESK ================= -->
       <div id="tab-practice" class="hidden">
-        <div class="pagehead"><h1>Practice Desk</h1><p>Paper trades on live prices with ₹50,000 capital and no limits, so we can study your natural trading pattern.</p></div>
-        <div class="pd-grid">
-        <div class="pd-main">
-        <section class="card">
-          <div class="card-head">
-            <h2 id="pc-title">Chart</h2>
-            <div class="chart-tools">
-              <span class="pill feed-status">–</span>
-              <div class="seg" id="pc-src"><button data-src="idx">Index</button><button data-src="opt">Option</button></div>
-              <div class="seg" id="pc-tf"><button data-tf="1">1m</button><button data-tf="5">5m</button><button data-tf="15">15m</button></div>
+        <div class="pd-head">
+          <div class="pd-title"><h1>Practice Desk</h1><span class="pill">paper</span></div>
+          <div class="pd-stats">
+            <div><span>NIFTY</span><b id="pd-spot">–</b></div>
+            <div><span>Today</span><b id="pd-today">–</b></div>
+            <div><span>Available</span><b id="pd-avail">–</b></div>
+          </div>
+          <nav class="pd-tabs" id="pd-tabs" role="tablist" aria-label="Practice Desk">
+            <button data-pt="trade" class="on">Trade</button><button data-pt="pos">Positions<em id="pd-npos" class="hidden"></em></button><button data-pt="orders">Orders</button><button data-pt="hist">History</button><button data-pt="funds">Funds</button>
+          </nav>
+        </div>
+
+        <!-- Trade -->
+        <div id="pt-trade" class="pt">
+          <div class="pd-grid">
+            <div class="pd-main">
+              <section class="card">
+                <div class="card-head">
+                  <h2 id="pc-title">Chart</h2>
+                  <div class="chart-tools">
+                    <span class="pill feed-status">–</span>
+                    <div class="seg" id="pc-src"><button data-src="idx">Index</button><button data-src="opt">Option</button></div>
+                    <div class="seg" id="pc-tf"><button data-tf="1">1m</button><button data-tf="5">5m</button><button data-tf="15">15m</button></div>
+                    <button id="pc-fold" class="tool" aria-label="Hide or show the chart" aria-expanded="true">▾</button>
+                  </div>
+                </div>
+                <div id="pc-chart" class="chart-box live"></div>
+                <p id="pc-msg" class="hint"></p>
+                <p class="credit">Live prices from Upstox · <a href="https://www.tradingview.com/" target="_blank" rel="noopener">Charting by TradingView</a></p>
+              </section>
+              <div id="pd-strip"></div>
+            </div>
+            <div class="pd-side">
+              <section class="card chain-card">
+                <div class="p-controls">
+                  <label>Index <select id="p-u"></select></label>
+                  <label>Expiry <select id="p-exp"></select></label>
+                  <button id="p-refresh" class="tool" aria-label="Refresh option chain">↻</button>
+                </div>
+                <p id="p-spot" class="hint"></p>
+                <div id="p-ladder"></div>
+              </section>
+              <div id="sheet-dim" class="sheet-dim hidden"></div>
+              <section class="card ticket" id="p-ticket-card" aria-label="New paper order">
+                <div class="grab" aria-hidden="true"></div>
+                <div class="t-head">
+                  <div><div id="p-sel" class="t-name">Tap a CE or PE price to choose a contract</div><div id="p-sel-sub" class="hint"></div></div>
+                  <div class="t-px"><b id="p-sel-ltp"></b><div id="p-sel-chg" class="hint"></div></div>
+                  <button id="p-sheet-close" class="tool sheet-only" aria-label="Close">✕</button>
+                </div>
+                <div class="t-lots"><span class="hint">Lots</span>
+                  <div class="stepper"><button id="p-lots-dn" aria-label="One lot less">−</button><input id="p-lots" type="number" min="1" max="100" value="1" inputmode="numeric" aria-label="Lots"><button id="p-lots-up" aria-label="One lot more">+</button></div>
+                  <span id="p-qty" class="hint"></span></div>
+                <div class="t-fields">
+                  <label>Stop-loss (pts)<input id="p-sl" type="number" min="0" step="0.5" placeholder="none" inputmode="decimal"><small id="p-sl-px"></small></label>
+                  <label>Target (pts)<input id="p-tgt" type="number" min="0" step="0.5" placeholder="none" inputmode="decimal"><small id="p-tgt-px"></small></label>
+                </div>
+                <label class="p-check"><input id="p-trail" type="checkbox"> Trail SL <span class="info" title="At +1×SL the SL moves to entry, at +1.5×SL it locks +0.5×SL, then follows 1×SL below the high.">ⓘ</span></label>
+                <div id="p-preview" class="costs"></div>
+                <details id="p-breakdown" class="breakdown"><summary>Charges breakdown</summary><div id="p-breakdown-body"></div></details>
+                <button id="p-buy" class="primary big" disabled>Paper Buy</button>
+                <p id="p-msg" class="hint"></p>
+              </section>
             </div>
           </div>
-          <div id="pc-chart" class="chart-box live"></div>
-          <p id="pc-msg" class="hint"></p>
-          <p class="credit">Live prices from Upstox · <a href="https://www.tradingview.com/" target="_blank" rel="noopener">Charting by TradingView</a></p>
-        </section>
         </div>
-        <div class="pd-side">
-        <section class="card">
-          <div class="card-head"><h2>Practice desk <span class="pill">paper</span></h2><button id="p-refresh">Refresh</button></div>
-          <div id="p-kpis" class="kpis"></div>
-          <p id="p-blocked" class="error hidden"></p>
-          <div class="p-controls">
-            <label>Index <select id="p-u"></select></label>
-            <label>Expiry <select id="p-exp"></select></label>
-            <span id="p-spot" class="hint"></span>
-          </div>
-          <div id="p-ladder"></div>
-        </section>
-        <section class="card" id="p-ticket-card">
-          <h2>New order</h2>
-          <p id="p-sel" class="hint">Tap a CE or PE price above to choose a contract.</p>
-          <div class="p-ticket">
-            <label>Lots <input id="p-lots" type="number" min="1" max="100" value="1"></label>
-            <label>Target (pts, optional) <input id="p-tgt" type="number" min="0" step="0.5" placeholder="none"></label>
-            <label>Stop-loss (pts, optional) <input id="p-sl" type="number" min="0" step="0.5" placeholder="none"></label>
-            <label class="p-check"><input id="p-trail" type="checkbox"> Trail SL</label>
-          </div>
-          <p id="p-preview" class="hint"></p>
-          <button id="p-buy" class="primary" disabled>Paper buy</button>
-          <p id="p-msg" class="hint"></p>
-        </section>
-        </div>
-        <section class="card pd-book">
-          <h2>Today's book</h2>
+
+        <!-- Positions -->
+        <div id="pt-pos" class="pt hidden">
+          <section class="card pos-sum"><div class="row-sb"><span class="hint">Open P&amp;L</span><b id="pos-open" class="big-num">–</b></div>
+            <div class="row-sb hint"><span id="pos-use"></span><span id="pos-real"></span></div></section>
           <div id="p-trades"></div>
-          <p class="hint">No limits on the Practice Desk: ₹50,000 paper capital, SL and target optional, open trades close at 15:15.
-            Trail SL: at +1×SL the SL moves to entry, at +1.5×SL it locks +0.5×SL, then follows 1×SL below the high.</p>
-        </section>
+          <div class="row-end"><button id="p-exit-all" class="danger hidden">Exit all</button></div>
+          <p id="p-blocked" class="error hidden"></p>
+        </div>
+
+        <!-- Orders -->
+        <div id="pt-orders" class="pt hidden">
+          <div class="seg wide" id="ord-filter"><button data-f="all" class="on">All</button><button data-f="in">Entries</button><button data-f="out">Exits</button></div>
+          <section class="card"><div id="pd-orders"></div></section>
+        </div>
+
+        <!-- History -->
+        <div id="pt-hist" class="pt hidden">
+          <div class="seg wide" id="hist-range"><button data-r="week">Week</button><button data-r="month" class="on">Month</button><button data-r="all">All</button></div>
+          <div id="hist-kpis" class="kpis"></div>
+          <section class="card"><div id="hist-days"></div></section>
+          <section class="card"><h3 class="mini">Your pattern</h3><div id="hist-pattern" class="pattern"></div></section>
+        </div>
+
+        <!-- Funds -->
+        <div id="pt-funds" class="pt hidden">
+          <section class="card"><span class="hint">Paper balance</span><b id="fund-bal" class="big-num">–</b><div id="fund-since" class="hint"></div><div id="fund-curve"></div></section>
+          <div id="p-kpis" class="kpis"></div>
+          <section class="card hint">ⓘ No limits on the Practice Desk: ₹50,000 paper capital, SL and target optional, open trades close at 15:15.
+            Trail SL: at +1×SL the SL moves to entry, at +1.5×SL it locks +0.5×SL, then follows 1×SL below the high.
+            Charges follow Upstox's rates for index options (₹20 per order, STT 0.15% on the sell side, exchange 0.03553%, GST 18%, stamp 0.003% on buy); trades before 2 Dec used a flat ₹60.</section>
         </div>
       </div>
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
       <!-- ================= ACCOUNT GUARD ================= -->
       <div id="tab-guard" class="hidden">
@@ -332,7 +381,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js?v=20261202f"></script>
-  <script type="module" src="app.js?v=20261202f"></script>
+  <script src="config.js?v=20261202h"></script>
+  <script type="module" src="app.js?v=20261202h"></script>
 </body>
 </html>
