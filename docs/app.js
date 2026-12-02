@@ -1,6 +1,6 @@
 // Dashboard: Today (levels, Phase 2) and Data (candles, Phase 1) — Supabase edition.
 // Reads tables through owner-only RLS and calls the `api` Edge Function. No order actions anywhere.
-import { LiveChart, LiveFeed } from "./live.js?v=20261202h"; // ?v= : bump with index.html so files always match
+import { LiveChart, LiveFeed } from "./live.js?v=20261202i"; // ?v= : bump with index.html so files always match
 const { supabaseUrl, supabaseKey } = window.NIFTY_CONFIG;
 const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
 
@@ -795,6 +795,19 @@ const P = { u: "NIFTY", expiry: null, lot: 0, sel: null, timer: null, unders: nu
 const PC = { chart: null, key: null, src: store.get("pc-src", "idx"), tf: Number(store.get("pc-tf", 1)) };
 segInit("pc-src", "src", PC.src, (v) => { PC.src = v; store.set("pc-src", v); pcLoad(); });
 segInit("pc-tf", "tf", PC.tf, (v) => { PC.tf = +v; store.set("pc-tf", v); PC.chart?.setTf(PC.tf); });
+/** Overview's key levels on the Practice Desk chart too (owner, 2 Dec 2026), with short labels — Nifty index chart only. */
+const LV_CACHE = new Map();
+async function pcLevels(day) {
+  if (!PC.chart) return;
+  if (PC.key !== NIFTY_KEY || !day) { PC.chart.setLevels([], null); return; }
+  try {
+    if (!LV_CACHE.has(day)) LV_CACHE.set(day, lvFromRow(await one(sb.from("levels").select("*").eq("date", day))));
+    const lv = LV_CACHE.get(day);
+    if (!lv) { PC.chart.setLevels([], null); return; }
+    PC.chart.setLevels(levelRows(lv).map(([k, v, kind]) => ({ price: v, title: k === "Call OI" ? "C-OI" : k === "Put OI" ? "P-OI" : k, kind })),
+      { lo: Math.min(lv.BC, lv.TC), hi: Math.max(lv.BC, lv.TC) });
+  } catch (e) { console.warn("levels", e); }
+}
 async function pcLoad(force = false) {
   if (P.replayOn) { P.replayOn = false; PC.key = null; }
   if (P.closed) return pcLoadClosed();
@@ -808,6 +821,7 @@ async function pcLoad(force = false) {
     if (PC.key && PC.key !== key && PC.key !== NIFTY_KEY && !P.ladder.has(PC.key)) feed.unsubscribe([PC.key]);
     PC.key = key;
     PC.chart.setCandles(r.candles ?? []);
+    pcLevels(istToday());
     feed.subscribe([key], "full");
     $("pc-title").textContent = key === idx ? `${P.u} · index` : `${P.u} ${num(P.sel.strike, 0)} ${P.sel.side} · option`;
     pcTrades();
@@ -924,6 +938,7 @@ async function pcLoadClosed(replay = null) {
   if (!PC.chart) { $("pc-chart").innerHTML = ""; PC.chart = new LiveChart($("pc-chart"), { tf: PC.tf, ema: false }); }
   PC.key = key;
   PC.chart.setCandles(candles.map((c) => ({ t: c.t, o: c.o, h: c.h, l: c.l, c: c.c })));
+  pcLevels(day);
   const name = key === NIFTY_KEY ? "NIFTY" : P.u;
   $("pc-title").textContent = `${name} · ${replay ? "replay" : "last session"} · ${fmtDay(day)}`;
   // review markers: that day's practice trades on this index, and (Nifty) that day's Signal Desk alerts
