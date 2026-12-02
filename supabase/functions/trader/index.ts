@@ -11,6 +11,7 @@
 //                        journal — 15:40 IST: today's real Upstox result + round-trip trades → real_days / real_trades,
 //                        then the end-of-day Telegram report (real · paper · Practice Desk). report {date?} re-sends it.
 //                        On the month's last trading day also the monthly report (month_report {month?} re-sends it).
+//                        health {report?} — 23:25 IST daily: data-size / function-call alerts; quarterly Data-health report.
 // Oracle executor (own id + secret, paired from the dashboard): exec_hello | exec_sync — every 5 s; Supabase decides,
 //                        the executor (fixed IP) carries out exits. Never opens a position.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -431,6 +432,48 @@ async function applyPendingRules(date: string): Promise<string[] | null> {
   return lines;
 }
 
+// --------------------------------------------------------------------------- data health (owner, 2 Dec 2026)
+// Alerts: database ≥ 250 MB · month heading past 350,000 function calls · +20 MB in a week. Quarterly report on the first Saturday
+// of Mar / Jun / Sep / Dec (with that month's rules review). Free tier: 500 MB database, 500,000 function calls a month.
+const MB = (b: number) => `${(b / 1e6).toFixed(1)} MB`;
+async function health(forceReport = false) {
+  const { data: h, error } = await db.rpc("srv_data_health");
+  if (error) throw new Error(error.message);
+  const { date } = ist(), month = date.slice(0, 7), day = Number(date.slice(8, 10));
+  const usage = ((h.usage ?? []) as { date: string; trader_calls: number; cron_calls: number; db_bytes: number | null }[]);
+  const calls = (u: { trader_calls: number; cron_calls: number }) => (u.trader_calls ?? 0) + (u.cron_calls ?? 0);
+  const mrows = usage.filter((u) => u.date.startsWith(month)), mtd = mrows.reduce((a, u) => a + calls(u), 0);
+  const dim = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
+  const counted = mrows.length, proj = counted ? Math.round((mtd / counted) * dim) : 0;
+  const flags = (await cfg<Record<string, string>>("health_flags")) ?? {}, alerts: string[] = [];
+  if (h.db_bytes >= 250e6 && flags.db !== month) { alerts.push(`🗄️ Database is ${MB(h.db_bytes)} — half of the free 500 MB. Time to review what we keep.`); flags.db = month; }
+  if (counted >= 5 && proj > 350_000 && flags.calls !== month) { alerts.push(`⚡ Function calls are heading for ~${proj.toLocaleString("en-IN")} this month (free limit 500,000).`); flags.calls = month; }
+  const weekAgo = usage.find((u) => u.date === new Date(Date.parse(date + "T00:00:00Z") - 7 * 86400_000).toISOString().slice(0, 10));
+  if (weekAgo?.db_bytes && h.db_bytes - weekAgo.db_bytes > 20e6 && flags.growth !== date) {
+    alerts.push(`📈 Database grew ${MB(h.db_bytes - weekAgo.db_bytes)} in a week (now ${MB(h.db_bytes)}) — something may be writing too much.`); flags.growth = date;
+  }
+  for (const a of alerts) await telegram(a);
+  if (alerts.length) await setCfg("health_flags", flags);
+  const quarterly = [3, 6, 9, 12].includes(+month.slice(5, 7)) && day <= 7 && wd(date) === 5;
+  if (!quarterly && !forceReport) return { alerts: alerts.length, mtd, proj };
+  // the report
+  const sized = usage.filter((u) => u.db_bytes), first = sized[0], spanDays = first ? Math.max(1, (Date.parse(date) - Date.parse(first.date)) / 86400_000) : 0;
+  const perYear = first && spanDays >= 30 ? ((h.db_bytes - (first.db_bytes ?? h.db_bytes)) / spanDays) * 365 : null;
+  const last90 = usage.filter((u) => u.date >= new Date(Date.parse(date + "T00:00:00Z") - 90 * 86400_000).toISOString().slice(0, 10));
+  const perDay = last90.length ? Math.round(last90.reduce((a, u) => a + calls(u), 0) / last90.length) : 0;
+  const top = ((h.tables ?? []) as { name: string; bytes: number; rows: number }[]).slice(0, 6).map((t) => `${t.name} ${t.bytes >= 1e6 ? MB(t.bytes) : `${Math.round(t.bytes / 1e3)} kB`} (${t.rows.toLocaleString("en-IN")} rows)`);
+  const nextQ = [3, 6, 9, 12].find((m) => m > +month.slice(5, 7)) ?? 3;
+  const text = [`🗄️ DATA HEALTH · ${date}${forceReport && !quarterly ? " (baseline)" : ""}`,
+    `Database ${MB(h.db_bytes)} of 500 MB (${((h.db_bytes / 500e6) * 100).toFixed(1)}%)${perYear != null ? ` · growing ~${MB(perYear)}/year → full in ~${Math.max(1, Math.round((500e6 - h.db_bytes) / Math.max(perYear, 1)))} years` : " · growth: measured from the next report"}`,
+    `Function calls: ${counted ? `this month ${mtd.toLocaleString("en-IN")} in ${counted} day${counted === 1 ? "" : "s"} → ~${proj.toLocaleString("en-IN")} of 500,000 (${Math.round((proj / 500_000) * 100)}%)` : "counting starts today"}${perDay ? ` · ~${perDay.toLocaleString("en-IN")}/day lately` : ""}`,
+    `Biggest tables: ${top.join(" · ")}`,
+    `Cleanup (weekly, automatic): scheduler history ${Number(h.cron_rows).toLocaleString("en-IN")} rows (7 days kept) · app log ${h.log_days ?? 0} days (90 kept, errors 180)`,
+    `💾 Backup: download your journal and practice trades (Data & Logs → Export).`,
+    `Next review: first Saturday of ${new Date(Date.UTC(2000, nextQ - 1, 1)).toLocaleString("en-IN", { month: "long", timeZone: "UTC" })}.`].join("\n");
+  await telegram(text);
+  return { alerts: alerts.length, report: text };
+}
+
 async function requireOwner(req: Request) {
   const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const { data, error } = await db.auth.getUser(jwt);
@@ -443,6 +486,9 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const action = String(body.action ?? "");
+  // usage counter for the free-tier check (one tiny upsert; never blocks or breaks the request)
+  const bump = db.rpc("srv_usage_bump").then(() => {}, () => {});
+  try { (globalThis as any).EdgeRuntime?.waitUntil?.(bump); } catch { /* not on the edge runtime */ }
   try {
     const cron = req.headers.get("x-cron-secret");
     if (cron !== null) {
@@ -452,6 +498,7 @@ Deno.serve(async (req) => {
       if (action === "journal") return json(await journal(Boolean(body.force)));
       if (action === "report") return json({ text: await sendReport(String(body.date ?? ist().date)) });
       if (action === "month_report") return json({ text: await sendMonthReport(String(body.month ?? ist().date.slice(0, 7))) });
+      if (action === "health") return json(await health(Boolean(body.report)));
       throw new HttpError(400, `unknown scheduled action ${action}`);
     }
     if (action === "exec_hello") {
