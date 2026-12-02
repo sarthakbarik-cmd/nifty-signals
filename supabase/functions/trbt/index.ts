@@ -1,0 +1,165 @@
+// Research (owner, 2 Dec 2026): Trend Rider current rules vs v2 (level-based stop/target, 09:20 bias, breakeven, 15/30/45-min exit),
+// priced with REAL 1-min option candles (expired-instruments API for past expiries) and real Upstox charges. No orders, no alerts.
+// POST {from, to} (≤ ~1 month per call) with the scheduler secret → rows in option_bt (test = "tr_<variant>").
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import type { Candle } from "../_shared/candles.ts";
+import { planFor, simulateExit } from "../_shared/backtest.ts";
+import { computeLevels } from "../_shared/levels.ts";
+import { atmStrike, closeAt, LOT, pickExpiry } from "../_shared/optbt.ts";
+import { legCharges } from "../_shared/practice.ts";
+import { createClient } from "npm:@supabase/supabase-js@2.45.4";
+import { atrSeries, ema, evaluateSetup, settingsFrom, type Side } from "../_shared/strategy.ts";
+import { candleDate, candleSlot } from "../_shared/time.ts";
+import { dayLevels, openingRange, planV2, simulateV2, V2_DEFAULTS, type V2Opts } from "../_shared/trv2.ts";
+
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+const enc = (s: string) => encodeURIComponent(s);
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const pad = (n: number) => String(n).padStart(2, "0");
+const addDays = (d: string, n: number) => { const t = new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10) + n)); return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`; };
+const wd = (d: string) => (new Date(d + "T00:00:00Z").getUTCDay() + 6) % 7;
+const toMin = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
+
+/** 09:20 morning bias (same rule as signals.ts morningBias): 1-min open at 09:20 vs CPR; inside CPR or within 20 of PDC → none. */
+function morningBias(c1Day: Candle[], lv: { BC: number; TC: number; PDC: number }, band = 20): { bias: "UP" | "DOWN" | null } {
+  const k = c1Day.find((x) => candleSlot(x.t) >= "09:20");
+  if (!k) return { bias: null };
+  const p = k.o;
+  if ((p >= lv.BC && p <= lv.TC) || Math.abs(p - lv.PDC) <= band) return { bias: null };
+  return { bias: p > lv.TC ? "UP" : "DOWN" };
+}
+function admin() {
+  let key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!key) key = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}").default;
+  return createClient(Deno.env.get("SUPABASE_URL")!, key!, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+const cfg = async (db: any, key: string) => (await db.from("app_config").select("value").eq("key", key).maybeSingle()).data?.value ?? null;
+
+class Up {
+  constructor(private token: string) {}
+  async get(path: string): Promise<any> {
+    for (let a = 0; a < 4; a++) {
+      if (a) await new Promise((r) => setTimeout(r, 1200 * a));
+      const r = await fetch(`https://api.upstox.com${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${this.token}` } });
+      const t = await r.text();
+      if (r.status === 429 || r.status >= 500) continue;
+      if (r.status !== 200) throw new Error(`HTTP ${r.status} ${path.slice(0, 100)}: ${t.slice(0, 160)}`);
+      return JSON.parse(t);
+    }
+    throw new Error(`Upstox retry limit ${path.slice(0, 100)}`);
+  }
+  candles(raw: any[][] | undefined): Candle[] { return (raw ?? []).map((x) => ({ t: String(x[0]), o: +x[1], h: +x[2], l: +x[3], c: +x[4] })).sort((a, b) => a.t.localeCompare(b.t)); }
+  async index(unit: string, n: number, from: string, to: string): Promise<Candle[]> {
+    const out: Candle[] = [];
+    for (let s = from; s <= to; s = addDays(s, 28)) { const e = addDays(s, 27) < to ? addDays(s, 27) : to; out.push(...this.candles((await this.get(`/v3/historical-candle/${enc("NSE_INDEX|Nifty 50")}/${unit}/${n}/${e}/${s}`)).data?.candles)); }
+    return out.sort((a, b) => a.t.localeCompare(b.t)).filter((c, i, a) => i === 0 || c.t !== a[i - 1].t);
+  }
+  expired: string[] = []; active: any[] = []; private cc = new Map<string, any[]>(); private oc = new Map<string, Candle[]>();
+  async init() {
+    this.expired = ((await this.get(`/v2/expired-instruments/expiries?instrument_key=${enc("NSE_INDEX|Nifty 50")}`)).data ?? []).map((e: string) => e.slice(0, 10));
+    this.active = (await this.get(`/v2/option/contract?instrument_key=${enc("NSE_INDEX|Nifty 50")}`)).data ?? [];
+  }
+  get expiries() { return [...new Set([...this.expired, ...this.active.map((c) => String(c.expiry).slice(0, 10))])].sort(); }
+  async key(expiry: string, strike: number, type: Side): Promise<string | null> {
+    let list: any[];
+    if (this.expired.includes(expiry)) {
+      if (!this.cc.has(expiry)) this.cc.set(expiry, (await this.get(`/v2/expired-instruments/option/contract?instrument_key=${enc("NSE_INDEX|Nifty 50")}&expiry_date=${expiry}`)).data ?? []);
+      list = this.cc.get(expiry)!;
+    } else list = this.active.filter((c) => String(c.expiry).startsWith(expiry));
+    return list.find((x) => Number(x.strike_price) === strike && x.instrument_type === type)?.instrument_key ?? null;
+  }
+  async opt(key: string, day: string, expiry: string): Promise<Candle[]> {
+    const k = `${key}@${day}`;
+    if (!this.oc.has(k)) {
+      const path = this.expired.includes(expiry) ? `/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${day}/${day}` : `/v3/historical-candle/${enc(key)}/minutes/1/${day}/${day}`;
+      this.oc.set(k, this.candles((await this.get(path)).data?.candles));
+    }
+    return this.oc.get(k)!;
+  }
+}
+
+type V = { name: string; kind: "CUR" | "V2"; o?: V2Opts; win: [string, string]; max: number; bias: boolean };
+const VARIANTS: V[] = [
+  { name: "CUR", kind: "CUR", win: ["09:30", "14:30"], max: 2, bias: false },
+  { name: "V15", kind: "V2", o: { ...V2_DEFAULTS, hold: 15 }, win: ["09:30", "14:30"], max: 3, bias: true },
+  { name: "V30", kind: "V2", o: { ...V2_DEFAULTS, hold: 30 }, win: ["09:30", "14:30"], max: 3, bias: true },
+  { name: "V45", kind: "V2", o: { ...V2_DEFAULTS, hold: 45 }, win: ["09:30", "14:30"], max: 3, bias: true },
+  { name: "V30NB", kind: "V2", o: { ...V2_DEFAULTS, hold: 30, breakeven: false }, win: ["09:30", "14:30"], max: 3, bias: true },
+  { name: "V30W", kind: "V2", o: { ...V2_DEFAULTS, hold: 30 }, win: ["10:00", "13:45"], max: 3, bias: true },
+];
+
+Deno.serve(async (req) => {
+  const db = admin();
+  const { data: okSecret } = await db.rpc("srv_check_cron_secret", { p_secret: req.headers.get("x-cron-secret") ?? "" });
+  if (!okSecret) return json({ error: "not allowed" }, 401);
+  const body = await req.json().catch(() => ({})) as Record<string, any>;
+  const from = String(body.from), to = String(body.to);
+  const { data: token } = await db.rpc("srv_get_token");
+  if (!token) return json({ error: "no Upstox token" }, 412);
+  const up = new Up(token as string), rows: Record<string, unknown>[] = [];
+  try {
+    await up.init();
+    const s = { ...settingsFrom((await cfg(db, "settings")) ?? {}), sl_mode: "atr", paper_mode: true };
+    const holidays = new Set<string>(((await cfg(db, "holidays"))?.dates ?? []) as string[]);
+    const isTrading = (d: string) => wd(d) < 5 && !holidays.has(d);
+    const prevTrading = (d: string) => { let p = addDays(d, -1); while (!isTrading(p)) p = addDays(p, -1); return p; };
+    const c15 = await up.index("minutes", 15, addDays(from, -40), to), c1 = await up.index("minutes", 1, from, to), daily = await up.index("days", 1, addDays(from, -15), to);
+    const dailies = Object.fromEntries(daily.map((d) => [candleDate(d.t), d])), dd = Object.keys(dailies).sort();
+    const byDay = new Map<string, Candle[]>(); for (const c of c1) { const d = candleDate(c.t); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d)!.push(c); }
+    const closes = c15.map((c) => c.c), e20 = ema(closes, s.ema_fast), e50 = ema(closes, s.ema_slow), at = atrSeries(c15);
+    const days = [...byDay.keys()].filter((d) => d >= from && d <= to).sort();
+    for (const day of days) {
+      const prev = dd.filter((d) => d < day).pop(); if (!prev) continue;
+      const lv = { ...computeLevels(dailies[prev], s.no_trade_band), based_on: prev }, oneMin = byDay.get(day)!;
+      const bias = morningBias(oneMin, lv).bias, orr = openingRange(oneMin), levels = dayLevels(lv, orr.h, orr.l);
+      const exp = pickExpiry(day, up.expiries, prevTrading);
+      const state = Object.fromEntries(VARIANTS.map((v) => [v.name, { busy: "00:00", n: 0 }]));
+      const idxs = c15.map((c, i) => (candleDate(c.t) === day ? i : -1)).filter((i) => i >= 0);
+      for (const i of idxs) {
+        const bSlot = candleSlot(c15[i].t), close = toMin(bSlot) + 15;
+        const ev = evaluateSetup(c15.slice(0, i + 1), e20.slice(0, i + 1), e50.slice(0, i + 1), lv, s);
+        if (ev.kind === "none") continue;
+        const st = ev.setup;
+        for (const v of VARIANTS) {
+          const sv = state[v.name], base = { test: `tr_${v.name}`, date: day, expiry: exp, side: st.side, extra: { b_time: bSlot, trigger: st.trigger, bias } as Record<string, unknown> };
+          const skip = (reason: string) => rows.push({ ...base, status: "SKIPPED", reason });
+          if (close < toMin(v.win[0]) || close > toMin(v.win[1])) continue; // outside this variant's window: not a setup for it
+          if (v.bias && bias !== (st.side === "CE" ? "UP" : "DOWN")) { skip(bias ? "against the 09:20 bias" : "no 09:20 bias"); continue; }
+          if (sv.n >= v.max) { skip("max trades for the day"); continue; }
+          if (bSlot < sv.busy) { skip("previous trade still open"); continue; }
+          let ex: { entry: string; exit: string; price: number; status: string } | null, plan: { sl: number; target: number; R: number };
+          if (v.kind === "CUR") {
+            const p = planFor("B", st.side, st.trigger, st.sl, st.b, at[i], lv, s);
+            if (typeof p === "string") { skip(p); continue; }
+            plan = p; ex = simulateExit(st.side, st.trigger, p, oneMin, st.bClose, st.validUntil);
+          } else {
+            const p = planV2(st.side, st.trigger, st.b, levels, v.o!);
+            if (typeof p === "string") { skip(p); continue; }
+            plan = p; ex = simulateV2(st.side, st.trigger, p, oneMin, st.bClose, st.validUntil, v.o!);
+            base.extra = { ...base.extra, sl_at: p.slName, target_at: p.tgName };
+          }
+          if (!ex) { rows.push({ ...base, status: "CANCELLED", reason: "trigger not hit" }); continue; }
+          sv.n++; sv.busy = ex.exit;
+          const pts = r2((st.side === "CE" ? 1 : -1) * (ex.price - st.trigger));
+          base.extra = { ...base.extra, sl: plan.sl, target: plan.target, R: plan.R, pts, r_mult: r2(pts / plan.R) };
+          if (!exp) { rows.push({ ...base, status: ex.status, entry_time: ex.entry, exit_day: day, exit_time: ex.exit, reason: "no expiry data" }); continue; }
+          const strike = atmStrike(st.trigger), key = await up.key(exp, strike, st.side);
+          const oc = key ? await up.opt(key, day, exp) : [];
+          const exitMin = ex.exit >= "15:15" ? "15:14" : ex.exit;
+          const oIn = closeAt(oc, day, ex.entry), oOut = closeAt(oc, day, exitMin);
+          if (oIn == null || oOut == null) { rows.push({ ...base, status: ex.status, entry_time: ex.entry, exit_day: day, exit_time: ex.exit, reason: "no option prices", legs: { strike, key } }); continue; }
+          const inP = oIn + 0.5, outP = Math.max(0.05, oOut - 0.5);
+          const charges = legCharges(inP * LOT, "BUY").total + legCharges(outP * LOT, "SELL").total;
+          rows.push({ ...base, status: ex.status, entry_time: ex.entry, exit_day: day, exit_time: ex.exit, legs: { strike, key }, entry_value: r2(inP), exit_value: r2(outP),
+            pnl_rs: Math.round((outP - inP) * LOT - charges), extra: { ...base.extra, charges: Math.round(charges) } });
+        }
+      }
+    }
+    const del = await db.from("option_bt").delete().like("test", "tr\\_%").gte("date", from).lte("date", to);
+    if (del.error) throw new Error(del.error.message);
+    for (let k = 0; k < rows.length; k += 500) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 500)); if (ins.error) throw new Error(ins.error.message); }
+    const sum: Record<string, { n: number; pnl: number; win: number }> = {};
+    for (const r of rows) if (r.pnl_rs != null) { const x = (sum[r.test as string] ??= { n: 0, pnl: 0, win: 0 }); x.n++; x.pnl += r.pnl_rs as number; if ((r.pnl_rs as number) > 0) x.win++; }
+    return json({ from, to, days: days.length, rows: rows.length, sum });
+  } catch (e) { return json({ error: (e as Error).message, rows: rows.length }, 500); }
+});
