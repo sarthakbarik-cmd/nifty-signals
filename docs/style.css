@@ -84,7 +84,11 @@ body {
 .side {
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 22px;
   padding: 22px 14px 16px;
+  /* fit the visible screen: Safari's 100vh includes the area behind its toolbars, which pushed Sign out below the fold */
+  height: 100dvh; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
+.side::-webkit-scrollbar { display: none; }
 .side .brand { padding: 0 8px; }
 .tabs { display: flex; flex-direction: column; gap: 3px; }
 .tabs button {
@@ -297,7 +301,7 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 /* ---------- iPad / tablet (761–1366 px): icon-only sidebar */
 @media (min-width: 761px) and (max-width: 1366px) {
   #app { grid-template-columns: 72px minmax(0, 1fr); background: linear-gradient(90deg, var(--side) 71px, var(--line) 71px 72px, transparent 72px); }
-  .side { padding: 18px 10px 14px; gap: 18px; align-items: center; padding-top: max(18px, env(safe-area-inset-top)); }
+  .side { padding: 18px 10px 14px; gap: 18px; align-items: center; padding-top: max(18px, env(safe-area-inset-top)); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
   .side .brand { padding: 0; }
   .side .brand > div:last-child { display: none; }
   .logo { width: 40px; height: 40px; border-radius: 11px; font-size: 16px; }
@@ -341,7 +345,7 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 @media (max-width: 760px) {
   #app { display: block; background: none; }
   .side {
-    position: sticky; top: 0; z-index: 5; height: auto; display: grid; grid-template-columns: 1fr auto; gap: 10px 8px;
+    position: sticky; top: 0; z-index: 5; height: auto; max-height: none; overflow: visible; display: grid; grid-template-columns: 1fr auto; gap: 10px 8px;
     padding: 12px 16px 10px; border-right: 0; border-bottom: 1px solid var(--line);
     background: color-mix(in srgb, var(--side) 88%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   }
