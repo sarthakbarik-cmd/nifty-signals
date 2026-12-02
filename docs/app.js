@@ -809,6 +809,7 @@ const PC = { chart: null, key: null, src: store.get("pc-src", "idx"), tf: Number
 segInit("pc-src", "src", PC.src, (v) => { PC.src = v; store.set("pc-src", v); pcLoad(); });
 segInit("pc-tf", "tf", PC.tf, (v) => { PC.tf = +v; store.set("pc-tf", v); PC.chart?.setTf(PC.tf); });
 async function pcLoad(force = false) {
+  if (P.closed) return pcLoadClosed();
   if (!window.LightweightCharts || !P.unders) return;
   const idx = P.unders[P.u]?.key, key = PC.src === "opt" && P.sel ? P.sel.key : idx;
   if (!key || (key === PC.key && !force && PC.chart)) return pcTrades();
@@ -826,6 +827,7 @@ async function pcLoad(force = false) {
 }
 function pcTrades() {
   if (!PC.chart) return;
+  if (P.closed) { PC.chart.drawTrade(null); PC.chart.drawGuide(null); PC.chart.setMarkers(P.review ?? []); return; }
   const mine = P.trades.filter((t) => t.instrument_key === PC.key);
   const open = mine.find((t) => t.status === "OPEN");
   PC.chart.drawTrade(open ? { entry: open.entry_price, sl: open.sl_price, target: open.target_price, trailing: open.trail && open.sl_price !== open.entry_price - open.sl_pts } : null);
@@ -850,14 +852,22 @@ const istHm = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata",
 const marketOpen = () => { const d = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" }); const t = istHm(); return !["Sat", "Sun"].includes(d) && t >= "09:15" && t <= "15:30"; };
 const rs = (x) => `${x < 0 ? "−" : x > 0 ? "+" : ""}₹${Math.round(Math.abs(x)).toLocaleString("en-IN")}`;
 
+/** Market closed (before 09:15, after 15:30, weekends, NSE holidays): the desk shows the last session for review. */
+async function practiceIsClosed() {
+  if (!marketOpen()) return true;
+  try { return ((await config("holidays"))?.dates ?? []).includes(istToday()); } catch { return false; }
+}
 async function practiceOpen() {
   protectRefresh();
+  P.closed = await practiceIsClosed();
+  if (P.closed) return practiceClosed();
+  if (P.review) { P.review = null; PC.key = null; $("pc-msg").textContent = ""; } // closed → open: reload the live chart
   try {
     if (!P.unders) {
       P.unders = await trader("underlyings");
       $("p-u").innerHTML = Object.keys(P.unders).map((k) => `<option ${k === P.u ? "selected" : ""}>${k}</option>`).join("");
       await loadExpiries();
-    }
+    } else if (!P.expiry) await loadExpiries(); // first open was while the market was closed
     try { P.sig = await rows(sb.from("signal_alerts").select("*").eq("date", istToday()).order("time")); } catch (e) { console.warn(e); }
     if (P.pendingAlert) await applyAlert();
     await practiceRefresh();
@@ -867,8 +877,80 @@ async function practiceOpen() {
   // prices stream from the live feed; the server is asked for the chain/state every 5 s with an open trade, else every 30 s
   P.timer = setInterval(() => {
     if (document.hidden || !marketOpen()) return;
+    if (P.closed) return practiceOpen(); // 09:15: back to the live desk
     if (Date.now() - P.last >= (P.hasOpen ? 5000 : 30000)) practiceRefresh();
   }, 2500);
+}
+// ---------- Practice Desk while the market is closed: the last session's chart with review markers (owner, 2 Dec 2026)
+async function practiceClosed() {
+  practiceStop();
+  P.sel = null; P.pendingAlert = null; P.guide = null; renderTicket();
+  $("p-sel").textContent = "Paper trades open at 09:15.";
+  const wk = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
+  $("p-spot").textContent = "Market closed";
+  $("p-ladder").innerHTML = `<div class="closed-note"><b>Market closed</b><span>${!["Sat", "Sun"].includes(wk) && istHm() < "09:15" ? "Opens today at 09:15." : "Opens next trading day at 09:15."}
+    Paper trades 09:15–15:15. The chart shows the last session with your practice trades and the Signal Desk alerts for review.</span></div>`;
+  try {
+    if (!P.unders) {
+      P.unders = await trader("underlyings");
+      $("p-u").innerHTML = Object.keys(P.unders).map((k) => `<option ${k === P.u ? "selected" : ""}>${k}</option>`).join("");
+    }
+  } catch (e) { console.warn(e); }
+  if (!$("p-exp").options.length) $("p-exp").innerHTML = `<option value="">–</option>`;
+  try { renderPracticeState(await trader("state")); } catch (e) { $("p-msg").textContent = ""; }
+  await pcLoadClosed();
+  // check every 30 s whether the market has opened
+  P.timer = setInterval(() => { if (!document.hidden && marketOpen()) practiceOpen(); }, 30_000);
+}
+async function pcLoadClosed() {
+  if (!window.LightweightCharts) return;
+  const today = istToday(), wk = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
+  const want = P.unders?.[P.u]?.key ?? NIFTY_KEY;
+  let key = want, day = null, candles = [], note = PC.src === "opt" ? "Option charts are live-only — showing the index. " : "";
+  const fromUpstox = async (k) => {
+    const r = await trader("chart", { key: k, days: 1 }), c = r.candles ?? [];
+    const last = c.length ? c[c.length - 1].t.slice(0, 10) : null;
+    return last ? { day: last, candles: c.filter((x) => x.t.slice(0, 10) === last) } : null;
+  };
+  try {
+    if (want === NIFTY_KEY) {
+      const row = await one(sb.from("candles_1m").select("date,candles").lte("date", today).order("date", { ascending: false }).limit(1));
+      if (row) { day = row.date; candles = row.candles; }
+      // after today's close, before the evening save: today's candles from Upstox (only while logged in)
+      if (day !== today && !["Sat", "Sun"].includes(wk) && istHm() >= "15:30") { try { const u = await fromUpstox(NIFTY_KEY); if (u && u.day > (day ?? "")) ({ day, candles } = u); } catch { /* not logged in */ } }
+    } else {
+      try { ({ day, candles } = (await fromUpstox(want)) ?? {}); } catch { /* not logged in */ }
+      if (!day) {
+        const row = await one(sb.from("candles_1m").select("date,candles").lte("date", today).order("date", { ascending: false }).limit(1));
+        if (row) { day = row.date; candles = row.candles; key = NIFTY_KEY; note += `${P.u} needs the Upstox login — showing Nifty. `; }
+      }
+    }
+  } catch (e) { $("pc-msg").textContent = `Chart unavailable: ${e.message}`; return; }
+  if (!day || !candles?.length) { $("pc-msg").textContent = "No saved session to show yet."; return; }
+  if (!PC.chart) { $("pc-chart").innerHTML = ""; PC.chart = new LiveChart($("pc-chart"), { tf: PC.tf, ema: false }); }
+  PC.key = key;
+  PC.chart.setCandles(candles.map((c) => ({ t: c.t, o: c.o, h: c.h, l: c.l, c: c.c })));
+  const name = key === NIFTY_KEY ? "NIFTY" : P.u;
+  $("pc-title").textContent = `${name} · last session · ${fmtDay(day)}`;
+  // review markers: that day's practice trades on this index, and (Nifty) that day's Signal Desk alerts
+  const review = [];
+  try {
+    const tr = await rows(sb.from("practice_trades").select("underlying,strike,side,entry_at,exit_at,status,pnl_rs").eq("date", day).order("id"));
+    for (const t of tr.filter((t) => t.underlying === name)) {
+      review.push({ time: t.entry_at, text: `Buy ${num(t.strike, 0)}${t.side}`, kind: "buy" });
+      if (t.exit_at) review.push({ time: t.exit_at, text: t.pnl_rs != null ? rs(t.pnl_rs) : t.status, kind: (t.pnl_rs ?? 0) >= 0 ? "win" : "loss" });
+    }
+    if (key === NIFTY_KEY) {
+      const al = await rows(sb.from("signal_alerts").select("*").eq("date", day).order("time"));
+      for (const a of al) {
+        review.push({ time: `${a.date}T${a.time}`, text: sdLabel(a), kind: a.dir === "LONG" ? "buy" : "sell" });
+        if (SD_DONE.includes(a.status) && a.exit_time) review.push({ time: `${a.date}T${a.exit_time}`, text: `${a.status} ${sdPts(a.pts)}`, kind: a.status === "HIT" ? "win" : a.status === "MISS" ? "loss" : "exit" });
+      }
+    }
+  } catch (e) { console.warn(e); }
+  P.review = review;
+  $("pc-msg").textContent = `${note}Market closed — reviewing ${fmtDay(day)}${review.length ? "" : " (no practice trades or alerts that day)"}. Live chart returns at 09:15.`;
+  pcTrades();
 }
 function practiceStop() { if (P.timer) clearInterval(P.timer); P.timer = null; }
 async function loadExpiries() {
@@ -921,7 +1003,7 @@ function renderTicket() {
        sl > 0 && $("p-trail").checked ? "trailing on" : ""].filter(Boolean).join(" · ") : "";
 }
 ["p-lots", "p-sl", "p-tgt", "p-trail"].forEach((id) => ($(id).oninput = renderTicket));
-$("p-u").onchange = async () => { P.u = $("p-u").value; P.sel = null; await loadExpiries(); practiceRefresh(); pcLoad(); };
+$("p-u").onchange = async () => { P.u = $("p-u").value; P.sel = null; if (P.closed) return pcLoad(); await loadExpiries(); practiceRefresh(); pcLoad(); };
 $("p-exp").onchange = () => { P.expiry = $("p-exp").value; P.sel = null; renderTicket(); practiceRefresh(); if (PC.src === "opt") pcLoad(); };
 $("p-refresh").onclick = practiceRefresh;
 $("p-buy").onclick = async () => {

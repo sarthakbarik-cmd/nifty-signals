@@ -384,3 +384,6 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 .sd-bar { position: relative; height: 6px; border-radius: 3px; background: linear-gradient(90deg, color-mix(in srgb, var(--down) 35%, transparent) 0 40%, color-mix(in srgb, var(--up) 35%, transparent) 40% 100%); }
 .sd-bar i { position: absolute; top: -3px; width: 3px; height: 12px; border-radius: 2px; background: var(--text, currentColor); transform: translateX(-1px); }
 .sd-card button { align-self: flex-start; margin-top: 4px; }
+.closed-note { display: flex; flex-direction: column; gap: 6px; padding: 18px 16px; border: 1px dashed var(--line); border-radius: 12px; background: var(--soft); }
+.closed-note b { font-size: 15px; }
+.closed-note span { font-size: 13px; color: var(--muted); line-height: 1.5; }
