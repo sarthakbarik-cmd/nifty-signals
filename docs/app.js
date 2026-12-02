@@ -323,14 +323,21 @@ segInit("ov-tf", "tf", OV.tf, (v) => { OV.tf = +v; store.set("ov-tf", v); OV.cha
 $("ov-ema").classList.toggle("on", OV.ema); $("ov-ema").setAttribute("aria-pressed", String(OV.ema));
 $("ov-ema").onclick = () => { OV.ema = !OV.ema; store.set("ov-ema", OV.ema ? "1" : "0"); $("ov-ema").classList.toggle("on", OV.ema); $("ov-ema").setAttribute("aria-pressed", String(OV.ema)); OV.chart?.setEma(OV.ema); };
 
+/** Off market hours without an Upstox login (after 03:30, weekends): the last 2 saved sessions, still interactive. */
+async function storedCandles(lv) {
+  const days = await rows(sb.from("candles_1m").select("date,candles").lte("date", lv.date).order("date", { ascending: false }).limit(2));
+  if (!days.length) throw new Error("no saved candles");
+  return { last: days[0].date, candles: days.reverse().flatMap((d) => d.candles).map((c) => ({ t: c.t, o: c.o, h: c.h, l: c.l, c: c.c })) };
+}
 async function liveOverview(lv) {
-  const r = await trader("chart", { key: NIFTY_KEY, days: 2 });
-  if (!r.candles?.length) throw new Error("no candles from Upstox");
+  let r = null, saved = null;
+  try { r = await trader("chart", { key: NIFTY_KEY, days: 2 }); } catch (e) { console.warn("Upstox chart unavailable, using saved candles:", e.message); }
+  if (!r?.candles?.length) { saved = await storedCandles(lv); r = { candles: saved.candles }; }
   if (!OV.chart) { $("lv-chart").innerHTML = ""; $("lv-chart").classList.add("live"); OV.chart = new LiveChart($("lv-chart"), { tf: OV.tf, ema: OV.ema }); }
   OV.chart.setCandles(r.candles);
   OV.chart.setLevels(levelRows(lv).map(([, v, kind, label]) => ({ price: v, title: label, kind })), { lo: Math.min(lv.BC, lv.TC), hi: Math.max(lv.BC, lv.TC) });
-  feed.subscribe([NIFTY_KEY], "full");
-  $("chart-title").textContent = `Nifty 50 · levels for ${fmtDay(lv.date)}`;
+  if (!saved) feed.subscribe([NIFTY_KEY], "full");
+  $("chart-title").textContent = saved ? `Nifty 50 · saved to ${fmtDay(saved.last)} · levels for ${fmtDay(lv.date)}` : `Nifty 50 · levels for ${fmtDay(lv.date)}`;
   $("lv-legend").innerHTML = `
     <span><span class="swatch" style="background:var(--down)"></span>Resistance</span>
     <span><span class="swatch" style="background:var(--up)"></span>Support</span>
