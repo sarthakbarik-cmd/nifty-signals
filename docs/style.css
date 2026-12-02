@@ -29,8 +29,9 @@
   --btn-b: #4f46e5;
 }
 
+/* dark: follows the device (Auto) unless Settings → Theme says Light; Theme = Dark forces it */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --text: #e7e9ee;
     --muted: #9aa1ae;
     --faint: #6b7280;
@@ -54,6 +55,31 @@
     --btn-b: #6366f1;
   }
 }
+:root[data-theme="dark"] {
+  --text: #e7e9ee;
+  --muted: #9aa1ae;
+  --faint: #6b7280;
+  --accent: #818cf8;
+  --accent-soft: rgba(129, 140, 248, 0.14);
+  --accent-ink: #c7d2fe;
+  --accent-2: #818cf8;
+  --up: #34d399;
+  --down: #fb7185;
+  --warn: #fbbf24;
+  --bg: #0c0e13;
+  --card: #14171e;
+  --side: #11141a;
+  --line: #232733;
+  --line-soft: #1c2029;
+  --field: #181c24;
+  --field-line: #2a2f3b;
+  --soft: #181b23;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.6);
+  --btn-a: #6366f1;
+  --btn-b: #6366f1;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -317,6 +343,7 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
   .side-status { font-size: 0; margin: 0; }
   .side-status::before { width: 10px; height: 10px; }
   .reload { width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0; border-radius: 12px; }
+  .foot-btns { flex-direction: column; margin: 0; }
   .reload span { display: none; }
   .reload svg { width: 19px; height: 19px; }
   #user-box { font-size: 0; justify-content: center; }
@@ -401,3 +428,29 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 .closed-note { display: flex; flex-direction: column; gap: 6px; padding: 18px 16px; border: 1px dashed var(--line); border-radius: 12px; background: var(--soft); }
 .closed-note b { font-size: 15px; }
 .closed-note span { font-size: 13px; color: var(--muted); line-height: 1.5; }
+
+/* ---------- sidebar foot buttons (reload, settings) + Overview connection line + Settings page */
+.foot-btns { display: flex; gap: 6px; margin: 6px 0 2px; }
+.foot-btns .reload { margin: 0; flex: 1; }
+.reload[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; }
+.conn-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; width: 100%; text-align: left; padding: 12px 16px; border-radius: var(--radius);
+  background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; color: var(--text); margin-bottom: 16px; }
+.conn-line:hover { border-color: var(--accent); }
+.conn-line .dot { display: inline-flex; align-items: center; gap: 7px; }
+.conn-line .dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.conn-line .dot.ok::before { background: var(--up); }
+.conn-line .dot.err::before { background: var(--down); }
+.conn-line .go { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+.pw-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; align-items: end; }
+.pw-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.rules-tbl { width: 100%; }
+.rules-tbl td, .rules-tbl th { white-space: normal; }
+.rules-tbl input { width: 92px; }
+.rules-tbl td:last-child { min-width: 120px; }
+.rules-tbl td.now { white-space: nowrap; }
+.rules-tbl tr.changed td { background: var(--accent-soft); }
+.rules-tbl .eff { font-size: 12px; }
+.pending-box { margin: 10px 0; padding: 10px 12px; border: 1px dashed var(--warn); border-radius: 10px; font-size: 13px; }
+#tab-settings h3 { margin: 16px 0 8px; font-size: 13.5px; }
+@media (min-width: 761px) and (max-width: 1366px) { .foot-btns { flex-direction: column; margin: 0; } .foot-btns .reload { flex: none; } }
+@media (max-width: 760px) { .foot-btns { margin: 0; } .foot-btns .reload { flex: none; } }

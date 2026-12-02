@@ -251,8 +251,10 @@ export class LiveChart {
     this.ema20 = this.chart.addLineSeries({ lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     this.ema50 = this.chart.addLineSeries({ lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     this.applyTheme();
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { this.applyTheme(); this.drawLevels(); this.drawTrade(this.trade); });
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.retheme());
+    window.addEventListener("nd-theme", () => this.retheme()); // Settings → Theme
   }
+  retheme() { this.applyTheme(); this.drawLevels(); this.drawTrade(this.trade); if (this.guideLines?.length) this.drawGuide(this.guide); }
   applyTheme() {
     const up = css("--up"), down = css("--down");
     this.chart.applyOptions({ layout: { textColor: css("--muted") }, grid: { vertLines: { color: css("--line-soft") }, horzLines: { color: css("--line-soft") } },
@@ -347,6 +349,7 @@ export class LiveChart {
   }
   /** guide: {entry, target, stop, label} or null — a Signal Desk alert's levels (temporary, from "Practise this") */
   drawGuide(g) {
+    this.guide = g;
     (this.guideLines ?? []).forEach((l) => this.candles.removePriceLine(l)); this.guideLines = [];
     this.guidePrices = g ? [g.entry, g.target, g.stop].filter((x) => x != null) : [];
     if (!g) return;

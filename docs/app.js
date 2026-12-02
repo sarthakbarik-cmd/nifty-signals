@@ -1,6 +1,6 @@
 // Dashboard: Today (levels, Phase 2) and Data (candles, Phase 1) — Supabase edition.
 // Reads tables through owner-only RLS and calls the `api` Edge Function. No order actions anywhere.
-import { LiveChart, LiveFeed } from "./live.js?v=20261202b"; // ?v= : bump with index.html so files always match
+import { LiveChart, LiveFeed } from "./live.js?v=20261202d"; // ?v= : bump with index.html so files always match
 const { supabaseUrl, supabaseKey } = window.NIFTY_CONFIG;
 const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
 
@@ -59,6 +59,9 @@ function showTab(name) {
   $("tab-results").classList.toggle("hidden", name !== "results");
   $("tab-practice").classList.toggle("hidden", name !== "practice");
   $("tab-guard").classList.toggle("hidden", name !== "guard");
+  $("tab-settings").classList.toggle("hidden", name !== "settings");
+  $("btn-settings").setAttribute("aria-selected", String(name === "settings"));
+  if (name === "settings") settingsOpen();
   window.scrollTo({ top: 0 });
   if (name === "practice") practiceOpen(); else practiceStop();
   if (name === "guard") guardOpen();
@@ -90,7 +93,8 @@ sb.auth.onAuthStateChange((_event, session) => {
 async function onUser(user) {
   $("signed-out").classList.toggle("hidden", !!user);
   $("app").classList.toggle("hidden", !user);
-  $("user-box").innerHTML = user ? `${esc(user.email)} <button id="btn-signout">Sign out</button>` : "";
+  $("user-box").innerHTML = user ? `Signed in as <b>${esc(user.email)}</b>` : "";
+  $("pw-user").value = user?.email ?? "";
   if (!user) return;
   $("btn-signout").onclick = () => sb.auth.signOut();
   try {
@@ -116,6 +120,8 @@ async function loadUpstoxStatus() {
   const side = $("side-status");
   side.className = `side-status ${ok ? "ok" : "err"}`;
   side.textContent = ok ? "Upstox connected" : "Upstox not logged in";
+  $("ov-conn-up").className = `dot ${ok ? "ok" : "err"}`;
+  $("ov-conn-up").textContent = ok ? "Upstox connected" : "Upstox not logged in";
   if (ok) {
     el.className = "status ok";
     el.textContent = `Logged in${s.user_name ? " as " + s.user_name : ""} · valid until ${fmtTime(exp)} IST`;
@@ -1025,6 +1031,12 @@ function renderPracticeState(st) {
   }));
   const g = st.guard ?? {}, day = g.day && g.day.date === st.date ? g.day : null, lim = { ...GUARD_DEFAULTS, ...(g.limits ?? {}) };
   const locked = Boolean(g.lock) || day?.locked_by_app;
+  const R = (x) => `₹${num(x, 0)}`;
+  $("g-rules-text").innerHTML = `Rules on your real Upstox account: −${R(lim.loss_limit)} daily loss cap · −${R(lim.trade_stop)} per-trade stop · max ${lim.max_trades} trades a day ·
+    from +${R(lim.target)} the day keeps ${Math.round(lim.floor_pct * 100)}% of its best P&amp;L (no profit cap) · after a good day the cap tightens to ${Math.round((lim.good_pct ?? 0.5) * 100)}% of that profit ·
+    month locks at +${R(lim.month_target ?? 15000)}${lim.mfloor_start ? `, and once the month has closed a day at +${R(lim.mfloor_start)} it keeps at least ${R(lim.mfloor_min)} or ${Math.round((lim.mfloor_pct ?? 0.7) * 100)}% of its best close` : ""}.
+    <a href="#" class="go-settings">Change in Settings</a>`;
+  document.querySelectorAll(".go-settings").forEach((a) => (a.onclick = (e) => { e.preventDefault(); showTab("settings"); }));
   $("g-status").className = `pill ${locked ? "err" : "ok"}`;
   $("g-status").textContent = locked ? "🔒 F&O locked" : "🟢 watching";
   $("g-kpis").innerHTML = [
@@ -1057,11 +1069,11 @@ function renderProtect(st) {
     </table></div>` : `<p class="hint">No server has asked to pair yet. Once it is installed it shows a 6-character code here.</p>`;
   document.querySelectorAll(".x-approve").forEach((b) => (b.onclick = async () => {
     if (!confirm(`Approve server with code ${b.dataset.code}? Only approve if this is the code your server printed.`)) return;
-    try { renderProtect(await trader("exec_approve", { id: b.dataset.id })); $("x-msg").textContent = "✅ Server paired."; } catch (e) { $("x-msg").textContent = e.message; }
+    try { renderProtect(await trader("exec_approve", { id: b.dataset.id })); $("s-exec-msg").textContent = "✅ Server paired."; } catch (e) { $("s-exec-msg").textContent = e.message; }
   }));
   document.querySelectorAll(".x-revoke").forEach((b) => (b.onclick = async () => {
     if (!confirm("Remove this server? It will stop protecting your accounts until paired again.")) return;
-    try { renderProtect(await trader("exec_revoke", { id: b.dataset.id })); } catch (e) { $("x-msg").textContent = e.message; }
+    try { renderProtect(await trader("exec_revoke", { id: b.dataset.id })); } catch (e) { $("s-exec-msg").textContent = e.message; }
   }));
   const today = st.date;
   const u = pr.up && pr.up.date === today ? pr.up : null;
@@ -1117,6 +1129,8 @@ async function loadOverview() {
     const mode = locked ? `<span class="down">● Locked</span>` : { TARGET_PROTECT: `<span class="up">● Target hit · protecting</span>`,
       LOSS_EXIT: `<span class="down">● Loss limit · exiting</span>`, FLOOR_EXIT: `<span class="warn">● Floor · exiting</span>` }[up?.mode] ?? `<span class="up">● Normal</span>`;
     const ago = ex?.last_seen ? Math.round((Date.now() - Date.parse(ex.last_seen)) / 1000) : null;
+    $("ov-conn-ex").className = `dot ${!ex ? "err" : ago != null && ago < 120 ? "ok" : ""}`;
+    $("ov-conn-ex").textContent = !ex ? "Guard server not paired" : ago != null && ago < 120 ? "Guard server online" : marketOpen() ? "Guard server offline" : "Guard server idle (market closed)";
     $("ov-guard").innerHTML = [
       ["Upstox", mode],
       ["Today's rules", `cap −₹${num(day?.cap ?? lim.loss_limit, 0)} · −₹${num(lim.trade_stop, 0)}/trade · max ${lim.max_trades} trades`],
@@ -1147,6 +1161,105 @@ async function loadOverview() {
 if (new URLSearchParams(location.search).get("upstox") === "ok") {
   history.replaceState(null, "", location.pathname);
 }
+
+// =====================================================================
+// SETTINGS (owner, 2 Dec 2026): broker connection, profile, my rules (tighten now / loosen next month), Telegram, theme
+// =====================================================================
+$("btn-settings").onclick = () => showTab("settings");
+$("ov-conn").onclick = () => showTab("settings");
+document.querySelectorAll(".go-settings").forEach((a) => (a.onclick = (e) => { e.preventDefault(); showTab("settings"); }));
+const ST = { rules: null, edits: {} };
+async function settingsOpen() {
+  loadUpstoxStatus().catch(console.warn);
+  protectRefresh();
+  $("app-ver").textContent = (new URL(import.meta.url).searchParams.get("v") ?? "dev");
+  themeMark();
+  try { ST.rules = await trader("rules"); ST.edits = {}; renderRules(); } catch (e) { $("rules-box").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+const ruleFmt = (spec, v) => spec.unit === "pct" ? `${Math.round(v * 100)}%` : spec.unit === "n" ? String(v) : `₹${num(v, 0)}`;
+function ruleEffect(spec, cur, v) {
+  if (v === cur) return "";
+  const tighter = spec.tighter === "lower" ? v < cur : spec.tighter === "higher" ? v > cur : false;
+  return tighter ? `<span class="up eff">tighter · applies now</span>` : `<span class="warn eff">${spec.tighter === "month" ? "capital" : "looser"} · from the 1st of next month</span>`;
+}
+function renderRules() {
+  const r = ST.rules, cur = r.current;
+  $("rules-box").innerHTML = `<div class="table-wrap"><table class="signals rules-tbl"><tr><th>Rule</th><th>Now</th><th>Change to</th></tr>
+    ${r.spec.map((sp) => {
+      const v = ST.edits[sp.key] ?? cur[sp.key], shown = sp.unit === "pct" ? Math.round(v * 100) : v;
+      return `<tr class="${ST.edits[sp.key] != null && ST.edits[sp.key] !== cur[sp.key] ? "changed" : ""}"><td>${esc(sp.label)}</td><td class="now"><b>${ruleFmt(sp, cur[sp.key])}</b></td>
+        <td><input type="number" inputmode="decimal" data-key="${sp.key}" value="${shown}" min="${sp.unit === "pct" ? sp.min * 100 : sp.min}" max="${sp.unit === "pct" ? sp.max * 100 : sp.max}"
+          step="${sp.unit === "pct" ? sp.step * 100 : sp.step}" aria-label="${esc(sp.label)}${sp.unit === "pct" ? " (%)" : ""}" />${sp.unit === "pct" ? " %" : ""}
+          <div>${ST.edits[sp.key] != null ? ruleEffect(sp, cur[sp.key], ST.edits[sp.key]) : ""}</div></td></tr>`;
+    }).join("")}</table></div>`;
+  document.querySelectorAll("#rules-box input").forEach((inp) => (inp.onchange = () => {
+    const sp = r.spec.find((x) => x.key === inp.dataset.key), raw = Number(inp.value);
+    if (!Number.isFinite(raw)) return;
+    const v = sp.unit === "pct" ? Math.round(raw) / 100 : raw;
+    if (v === cur[sp.key]) delete ST.edits[sp.key]; else ST.edits[sp.key] = v;
+    // update only this row (re-rendering the table while the field is losing focus breaks Safari/Chrome)
+    const tr = inp.closest("tr"), changed = ST.edits[sp.key] != null;
+    tr.classList.toggle("changed", changed);
+    tr.querySelector("td:last-child div").innerHTML = changed ? ruleEffect(sp, cur[sp.key], v) : "";
+    $("btn-rules-save").disabled = !Object.keys(ST.edits).length;
+  }));
+  const p = r.pending;
+  $("rules-pending").innerHTML = p && Object.keys(p.changes ?? {}).length ? `<div class="pending-box">⏳ Waiting to apply on <b>${esc(fmtDay(p.from))}</b>:
+    ${Object.entries(p.changes).map(([k, v]) => { const sp = r.spec.find((x) => x.key === k); return sp ? `${esc(sp.label)} ${ruleFmt(sp, cur[k])} → <b>${ruleFmt(sp, v)}</b>` : esc(k); }).join(" · ")}
+    <button id="btn-rules-cancel">Cancel waiting changes</button></div>` : "";
+  if ($("btn-rules-cancel")) $("btn-rules-cancel").onclick = async () => {
+    if (!confirm("Cancel the waiting rule changes? Your current rules stay.")) return;
+    try { ST.rules = await trader("rules_cancel"); renderRules(); $("rules-msg").textContent = "Waiting changes cancelled."; } catch (e) { $("rules-msg").textContent = e.message; }
+  };
+  $("btn-rules-save").disabled = !Object.keys(ST.edits).length;
+  const f = r.fixed;
+  $("rules-fixed").innerHTML = `Profit floor never below +₹${num(f.floor, 0)} · good-day rule: after a day of +₹${num(f.good_day, 0)} or more, the cap is ${Math.round(f.good_pct * 100)}% of that profit (never below ₹${num(f.cap_min, 0)}) ·
+    month floor: once a day closes the month at +₹${num(f.mfloor_start, 0)}, the month keeps at least ₹${num(f.mfloor_min, 0)} or ${Math.round(f.mfloor_pct * 100)}% of its best close.
+    These change at the monthly review.`;
+}
+$("btn-rules-reset").onclick = () => { ST.edits = {}; if (ST.rules) renderRules(); $("rules-msg").textContent = ""; };
+$("btn-rules-save").onclick = async () => {
+  const r = ST.rules, lines = Object.entries(ST.edits).map(([k, v]) => { const sp = r.spec.find((x) => x.key === k); const t = sp.tighter === "lower" ? v < r.current[k] : sp.tighter === "higher" ? v > r.current[k] : false;
+    return `• ${sp.label}: ${ruleFmt(sp, r.current[k])} → ${ruleFmt(sp, v)} (${t ? "now" : "from the 1st of next month"})`; });
+  if (!confirm(`Save these rule changes?\n\n${lines.join("\n")}`)) return;
+  $("btn-rules-save").disabled = true;
+  try { ST.rules = await trader("rules_set", { changes: ST.edits }); ST.edits = {}; renderRules(); $("rules-msg").textContent = "✅ Saved — details sent to your Telegram."; }
+  catch (e) { $("rules-msg").textContent = `⛔ ${e.message}`; $("btn-rules-save").disabled = false; }
+};
+$("btn-tg-test").onclick = async () => {
+  $("tg-msg").textContent = "Sending…";
+  try { const r = await trader("telegram_test"); $("tg-msg").textContent = r.ok ? "✅ Sent — check Telegram." : "⛔ Telegram didn't accept it (bot token / chat id)."; } catch (e) { $("tg-msg").textContent = e.message; }
+};
+$("pw-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const a = $("pw-new").value, b = $("pw-new2").value;
+  if (a.length < 10) return ($("pw-msg").textContent = "At least 10 characters.");
+  if (a !== b) return ($("pw-msg").textContent = "The two passwords don't match.");
+  $("btn-pw").disabled = true;
+  const { error } = await sb.auth.updateUser({ password: a });
+  $("btn-pw").disabled = false;
+  if (error) { $("pw-msg").textContent = `⛔ ${error.message}`; return; }
+  $("pw-new").value = $("pw-new2").value = "";
+  $("pw-msg").textContent = "✅ Password changed. Use it next time you sign in.";
+};
+$("btn-signout").onclick = () => sb.auth.signOut();
+$("btn-signout-others").onclick = async () => {
+  if (!confirm("Sign out every other device (other browsers, phone, old iPad sessions)? This device stays signed in.")) return;
+  const { error } = await sb.auth.signOut({ scope: "others" });
+  $("sess-msg").textContent = error ? `⛔ ${error.message}` : "✅ Other devices are signed out.";
+};
+// theme: Auto (device) / Light / Dark — remembered on this device
+function themeMark() {
+  let t = "auto"; try { t = localStorage.getItem("nd-theme") || "auto"; } catch { /* private mode */ }
+  document.querySelectorAll("#theme-seg button").forEach((b) => b.classList.toggle("on", b.dataset.theme === t));
+}
+document.querySelectorAll("#theme-seg button").forEach((b) => (b.onclick = () => {
+  const t = b.dataset.theme;
+  try { if (t === "auto") localStorage.removeItem("nd-theme"); else localStorage.setItem("nd-theme", t); } catch { /* private mode */ }
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  themeMark();
+  window.dispatchEvent(new Event("nd-theme"));
+}));
 
 // Reload button (sidebar): fetch the newest app files and restart — the home-screen app has no browser reload.
 $("btn-reload").onclick = async () => {

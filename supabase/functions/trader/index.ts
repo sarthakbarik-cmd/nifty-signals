@@ -4,6 +4,7 @@
 //
 // Owner (dashboard JWT): underlyings | expiries {u} | chain {u, expiry} | state | place | close {id} | tick
 //                        exec_approve {id} | exec_revoke {id} | feed_url | chart {key, days}
+//                        rules | rules_set {changes} | rules_cancel | telegram_test   (Settings page)
 // Scheduler (x-cron-secret): guard — every minute 08:45–15:30 IST: morning unlock, server heartbeat check,
 //                        practice backup tick, and the 1-minute Upstox watcher ONLY while the Oracle server is offline.
 //                        journal — 15:40 IST: today's real Upstox result + round-trip trades → real_days / real_trades,
@@ -18,6 +19,7 @@ import {
 } from "../_shared/practice.ts";
 import { sendTelegram } from "../_shared/notify.ts";
 import { dayReport, monthReport } from "../_shared/report.ts";
+import { fmtRule, nextMonthStart, RULES, splitChanges } from "../_shared/rules.ts";
 import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -134,6 +136,7 @@ async function guard() {
   const now = new Date(), { date, hhmm, trading } = await tradingNow(now);
   if (!trading || hhmm < "08:45" || hhmm > "15:30") return { skipped: "outside market hours" };
   const out: Record<string, unknown> = {};
+  try { out.rules_applied = await applyPendingRules(date); } catch (e) { await log("error", `pending rules: ${(e as Error).message}`); }
   const ex = await activeExecutor();
   const online = ex?.last_seen && now.getTime() - Date.parse(ex.last_seen) < 90_000;
   out.executor = ex ? (online ? "online" : "offline") : "not paired";
@@ -376,6 +379,55 @@ async function execSync(body: Record<string, any>) {
   return out;
 }
 
+// --------------------------------------------------------------------------- Settings → My rules (asymmetric: tighten now, loosen next month)
+type Pending = { from: string; changes: Record<string, number>; at: string };
+async function rulesState() {
+  const c = await protectCfg(), s = (await cfg<Record<string, any>>("settings")) ?? {};
+  const current: Record<string, number> = { guard_loss: c.loss_limit, guard_trade_stop: c.trade_stop, guard_max_trades: c.max_trades, guard_target: c.target,
+    guard_floor_pct: c.floor_pct, guard_month_target: c.month_target, guard_capital: Number(s.guard_capital ?? 50000) };
+  return { current, pending: await cfg<Pending>("rules_pending"), spec: RULES,
+    fixed: { floor: c.floor, good_day: c.good_day, good_pct: c.good_pct, cap_min: c.cap_min, mfloor_start: c.mfloor_start, mfloor_min: c.mfloor_min, mfloor_pct: c.mfloor_pct },
+    telegram: Boolean(env("TELEGRAM_BOT_TOKEN") && env("TELEGRAM_CHAT_ID")) };
+}
+async function rulesSet(changes: Record<string, unknown>) {
+  const now = new Date(), { date } = ist(now), st = await rulesState();
+  const sp = splitChanges(st.current, changes ?? {});
+  if (sp.errors.length) throw new HttpError(400, sp.errors.join("; "));
+  const lines: string[] = [];
+  if (Object.keys(sp.now).length) {
+    const settings = (await cfg<Record<string, any>>("settings")) ?? {};
+    await setCfg("settings", { ...settings, ...sp.now });
+    for (const [k, v] of Object.entries(sp.now)) lines.push(`${RULES.find((r) => r.key === k)!.label}: ${fmtRule(k, st.current[k])} → ${fmtRule(k, v)} (now)`);
+    if (sp.now.guard_loss != null) { // today's cap tightens at once
+      const day = await cfg<UpDay>("protect_up");
+      if (day?.date === date) { day.cap = Math.min(day.cap ?? Infinity, dayCap(day.yday ?? null, await protectCfg())); await setCfg("protect_up", day); }
+    }
+  }
+  const prev = st.pending, p: Record<string, number> = { ...(prev?.changes ?? {}) };
+  for (const k of sp.cancel) if (k in p) { delete p[k]; lines.push(`${RULES.find((r) => r.key === k)!.label}: pending change cancelled`); }
+  const from = nextMonthStart(date);
+  for (const [k, v] of Object.entries(sp.later)) { p[k] = v; lines.push(`${RULES.find((r) => r.key === k)!.label}: ${fmtRule(k, st.current[k])} → ${fmtRule(k, v)} from ${from}`); }
+  if (Object.keys(p).length) await setCfg("rules_pending", { from, changes: p, at: now.toISOString() });
+  else await db.from("app_config").delete().eq("key", "rules_pending");
+  if (lines.length) {
+    await telegram(`⚙️ Rules changed from Settings:\n${lines.map((l) => `• ${l}`).join("\n")}\nTightening applies at once; loosening waits for the 1st of next month.`);
+    await log("info", "rules changed", { now: sp.now, later: sp.later, cancel: sp.cancel });
+  }
+  return rulesState();
+}
+/** On the first trading day on/after the pending date, the waiting (looser) rules become the rules. */
+async function applyPendingRules(date: string): Promise<string[] | null> {
+  const p = await cfg<Pending>("rules_pending");
+  if (!p || date < p.from) return null;
+  const settings = (await cfg<Record<string, any>>("settings")) ?? {}, before = await rulesState();
+  await setCfg("settings", { ...settings, ...p.changes });
+  await db.from("app_config").delete().eq("key", "rules_pending");
+  const lines = Object.entries(p.changes).map(([k, v]) => `${RULES.find((r) => r.key === k)?.label ?? k}: ${fmtRule(k, before.current[k])} → ${fmtRule(k, v)}`);
+  await telegram(`⚙️ New rules from today:\n${lines.map((l) => `• ${l}`).join("\n")}`);
+  await log("info", "pending rules applied", p);
+  return lines;
+}
+
 async function requireOwner(req: Request) {
   const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const { data, error } = await db.auth.getUser(jwt);
@@ -407,7 +459,7 @@ Deno.serve(async (req) => {
       if (error) throw new Error(error.message);
       if (data === "pending") {
         const seen = (await cfg<{ id: string }>("exec_hello_seen"))?.id;
-        if (seen !== body.id) { await setCfg("exec_hello_seen", { id: body.id }); await telegram(`🖥️ Server ${String(body.ip ?? "")} asks to pair (code ${body.code}). Approve it on the dashboard → Account Guard tab.`); }
+        if (seen !== body.id) { await setCfg("exec_hello_seen", { id: body.id }); await telegram(`🖥️ Server ${String(body.ip ?? "")} asks to pair (code ${body.code}). Approve it on the dashboard → Settings → Broker connection.`); }
       }
       return json({ status: data });
     }
@@ -439,6 +491,17 @@ Deno.serve(async (req) => {
         const dates = [...new Set(past.map((c) => c.t.slice(0, 10)))].sort().slice(-days);
         const all = [...past.filter((c) => dates.includes(c.t.slice(0, 10))), ...now].sort((a, b) => a.t.localeCompare(b.t));
         return json({ key, candles: all.filter((c, i) => i === 0 || c.t !== all[i - 1].t) });
+      }
+      case "rules": return json(await rulesState());
+      case "rules_set": return json(await rulesSet(body.changes ?? {}));
+      case "rules_cancel": {
+        const p = await cfg<Pending>("rules_pending");
+        if (p) { await db.from("app_config").delete().eq("key", "rules_pending"); await telegram("⚙️ Waiting rule changes cancelled from Settings — current rules stay."); await log("info", "pending rules cancelled", p); }
+        return json(await rulesState());
+      }
+      case "telegram_test": {
+        const ok = await sendTelegram(env("TELEGRAM_BOT_TOKEN"), env("TELEGRAM_CHAT_ID"), "✅ Test message from Nifty Desk — Telegram alerts are reaching you.", null);
+        return json({ ok });
       }
       case "underlyings": return json(UNDERLYINGS);
       case "expiries": {

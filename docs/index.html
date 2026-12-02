@@ -16,7 +16,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
-  <link rel="stylesheet" href="style.css?v=20261202b" />
+  <script>try { const t = localStorage.getItem("nd-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+  <link rel="stylesheet" href="style.css?v=20261202d" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -47,8 +48,10 @@
       </nav>
       <div class="side-foot">
         <div id="side-status" class="side-status">–</div>
-        <button id="btn-reload" class="reload" title="Reload app" aria-label="Reload app"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg><span>Reload app</span></button>
-        <div id="user-box"></div>
+        <div class="foot-btns">
+          <button id="btn-reload" class="reload" title="Reload app" aria-label="Reload app"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg><span>Reload</span></button>
+          <button id="btn-settings" class="reload" data-tab="settings" title="Settings" aria-label="Settings" aria-selected="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button>
+        </div>
       </div>
     </aside>
 
@@ -80,17 +83,7 @@
               <div class="tile"><span>Paper · Trend Rider · month</span><b>–</b><small>&nbsp;</small></div>
               <div class="tile"><span>Signals · today</span><b>–</b><small>&nbsp;</small></div>
             </div>
-            <section class="card">
-              <h2>Broker connection</h2>
-              <div id="upstox-status" class="status">Loading…</div>
-              <div class="row">
-                <button id="btn-upstox-request" class="primary">Send approval to my phone</button>
-                <button id="btn-upstox">Login to Upstox</button>
-              </div>
-              <p id="upstox-request-msg" class="hint"></p>
-              <p class="hint">The Upstox token expires every day at 03:30 IST. At 08:45 on trading days an approval request is sent
-                to your Upstox app and WhatsApp automatically — just tap Approve. The Login button is the backup.</p>
-            </section>
+            <button id="ov-conn" class="conn-line" title="Open Settings → Broker connection"><span id="ov-conn-up" class="dot">Upstox …</span><span id="ov-conn-ex" class="dot">Guard server …</span><span class="go">Settings ›</span></button>
             <section class="card">
               <div class="card-head"><h2>Account guard</h2><span class="sub-label">live</span></div>
               <table id="ov-guard" class="lv-list"><tr><td class="hint">Loading…</td></tr></table>
@@ -214,9 +207,7 @@
 
       <!-- ================= ACCOUNT GUARD ================= -->
       <div id="tab-guard" class="hidden">
-        <div class="pagehead"><h1>Account Guard</h1><p>Rules on your real Upstox trading account: −₹2,000 daily loss cap · −₹1,000 per-trade stop · max 3 trades a day ·
-          from +₹1,500 the day keeps 70% of its best P&amp;L (no profit cap) · after a good day the cap tightens to 50% of that profit ·
-          month locks at +₹15,000, and once the month has closed a day at +₹7,000 it keeps at least ₹5,000 or 70% of its best close.</p></div>
+        <div class="pagehead"><h1>Account Guard</h1><p id="g-rules-text">Rules on your real Upstox trading account — change them in Settings → My rules.</p></div>
         <div class="cols2">
         <section class="card">
           <div class="card-head"><h2>Today's discipline</h2><span id="g-status" class="pill">–</span></div>
@@ -228,12 +219,82 @@
           <div class="card-head"><h2>Auto-protect · Level 2</h2><button id="x-refresh">Check now</button></div>
           <p class="hint">Your Oracle server (fixed IP) checks Upstox every 5 seconds. It can only <b>cancel pending F&amp;O orders and
             exit existing F&amp;O positions</b> — it never opens a trade.</p>
-          <h3>Server</h3>
-          <div id="x-exec"></div>
-          <h3>Upstox</h3>
+          <p class="hint">Server pairing is in <a href="#" class="go-settings">Settings → Broker connection</a>.</p>
           <div id="x-up" class="kpis"></div>
           <p id="x-msg" class="hint"></p>
         </section>
+        </div>
+      </div>
+
+      <!-- ================= SETTINGS ================= -->
+      <div id="tab-settings" class="hidden">
+        <div class="pagehead"><h1>Settings</h1><p>Broker connection, your profile, your rules, Telegram and the app.</p></div>
+        <div class="cols2">
+          <div>
+            <section class="card">
+              <h2>Broker connection</h2>
+              <h3>Upstox</h3>
+              <div id="upstox-status" class="status">Loading…</div>
+              <div class="row">
+                <button id="btn-upstox-request" class="primary">Send approval to my phone</button>
+                <button id="btn-upstox">Login to Upstox</button>
+              </div>
+              <p id="upstox-request-msg" class="hint"></p>
+              <p class="hint">The Upstox login expires every day at 03:30 IST. At 08:45 on trading days an approval request is sent
+                to your Upstox app and WhatsApp automatically — just tap Approve. The Login button is the backup.</p>
+              <h3>Guard server (Oracle, fixed IP)</h3>
+              <p class="hint">Checks Upstox every 5 seconds and carries out exits. It can only cancel pending F&amp;O orders and exit existing F&amp;O positions — it never opens a trade.</p>
+              <div id="x-exec"></div>
+              <p id="s-exec-msg" class="hint"></p>
+            </section>
+            <section class="card">
+              <h2>Profile</h2>
+              <div id="user-box" class="hint"></div>
+              <h3>Change password</h3>
+              <form id="pw-form" class="pw-form" autocomplete="on">
+                <input type="email" id="pw-user" autocomplete="username" class="hidden" />
+                <label>New password<input type="password" id="pw-new" autocomplete="new-password" minlength="10" required /></label>
+                <label>Repeat it<input type="password" id="pw-new2" autocomplete="new-password" minlength="10" required /></label>
+                <button type="submit" id="btn-pw">Change password</button>
+              </form>
+              <p id="pw-msg" class="hint">At least 10 characters.</p>
+              <h3>Sessions</h3>
+              <div class="row">
+                <button id="btn-signout-others">Sign out other devices</button>
+                <button id="btn-signout">Sign out</button>
+              </div>
+              <p id="sess-msg" class="hint"></p>
+            </section>
+          </div>
+          <div>
+            <section class="card">
+              <div class="card-head"><h2>My rules</h2><span class="sub-label">real Upstox account</span></div>
+              <p class="hint"><b>Tightening</b> a rule applies at once. <b>Loosening</b> it (or changing capital) waits until the 1st of next month —
+                so rules can't be relaxed in the heat of a losing day. Every change is sent to your Telegram.</p>
+              <div id="rules-box"><p class="hint">Loading…</p></div>
+              <div id="rules-pending"></div>
+              <div class="row"><button id="btn-rules-save" class="primary" disabled>Save changes</button><button id="btn-rules-reset">Undo edits</button></div>
+              <p id="rules-msg" class="hint"></p>
+              <h3>Fixed rules</h3>
+              <div id="rules-fixed" class="hint"></div>
+            </section>
+            <section class="card">
+              <h2>Telegram</h2>
+              <p class="hint">What reaches your phone: discipline alerts (50% / 80% of the cap, stops, locks) · Signal Desk alerts (max 5 a day) ·
+                Trend Rider setups · morning unlock with the day's rules · 15:40 day report · monthly report on the last trading day.</p>
+              <div class="row"><button id="btn-tg-test">Send test message</button></div>
+              <p id="tg-msg" class="hint"></p>
+            </section>
+            <section class="card">
+              <h2>App</h2>
+              <h3>Theme</h3>
+              <div class="seg" id="theme-seg"><button data-theme="auto">Auto</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div>
+              <p class="hint">Auto follows the iPad's light / dark setting.</p>
+              <h3>About</h3>
+              <p class="hint">Nifty Desk · version <span id="app-ver"></span> · ↻ in the sidebar reloads the newest version.
+                On iPad: Safari → Share → <b>Add to Home Screen</b> opens it full-screen like an app.</p>
+            </section>
+          </div>
         </div>
       </div>
 
@@ -279,7 +340,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js?v=20261202b"></script>
-  <script type="module" src="app.js?v=20261202b"></script>
+  <script src="config.js?v=20261202d"></script>
+  <script type="module" src="app.js?v=20261202d"></script>
 </body>
 </html>
