@@ -106,6 +106,17 @@ Deno.test("track: stays open before 15:15, time-exits at 15:15 with the 15:14 pr
   ok(t2.msgs[0].startsWith("🛑 SL hit"));
 });
 
+Deno.test("track: trailing stop — +1R moves the stop up, the pullback exits in profit (stored as SL)", async () => {
+  // CE trigger 24,224, R 40: high 24,270 (+46) → stop 24,230; next minute dips to 24,228 → out at 24,230 (+6 pts)
+  const s = sig({ status: "TRIGGERED", entry_premium: 100 });
+  const idx = [m("10:47", 24212, 24226, 24211, 24225), m("10:55", 24250, 24270, 24248, 24265), m("10:56", 24265, 24266, 24228, 24232)];
+  const t = trackDeps([s], idx, [m("10:56", 103, 104, 102, 103)], "10:57");
+  await runTrack(t.d);
+  eq([s.status, s.pnl_rs], ["SL", Math.round((103 - 100) * 65 - 60)]);
+  ok(String(s.exit_reason).startsWith("trailing stop hit at 10:56; Nifty 24,230"), String(s.exit_reason));
+  ok(t.msgs[0].startsWith("🔒 Trailing stop hit"));
+});
+
 Deno.test("premiumAt uses the minute's close or the nearest earlier one", () => {
   const c = [m("10:00", 1, 1, 1, 10), m("10:05", 1, 1, 1, 12)];
   eq([premiumAt(c, "10:03"), premiumAt(c, "10:05"), premiumAt(c, "09:59")], [10, 12, null]);

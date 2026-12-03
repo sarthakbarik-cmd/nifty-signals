@@ -1,8 +1,10 @@
 // Phase 4 paper tracking (every minute while a signal is pending/open). SIGNALS ONLY: no orders.
 //  • PENDING  → TRIGGERED as soon as a 1-min candle in the validity window hits the trigger.
 //  • TRIGGERED → SL / TARGET (first hit on 1-min candles; same minute → SL) or TIME_EXIT at 15:15.
+//  • Trailing stop (owner, 3 Dec 2026 — "CTR"): once Nifty is +1R in favour the stop moves to entry, then follows 1R behind
+//    the best price (from the next minute). A trailed stop is stored as status SL with exit_reason "trailing stop …".
 //  • Paper fill = the option's own 1-min close at the entry and exit minutes (real premiums, so time decay counts).
-import { simulateExit } from "./backtest.ts";
+import { simulateHold } from "./trv2.ts";
 import type { Candle } from "./candles.ts";
 import type { SignalRow } from "./scan.ts";
 import type { StrategySettings } from "./strategy.ts";
@@ -34,7 +36,15 @@ export function premiumAt(c: Candle[], hhmm: string): number | null {
   return best ? best.c : null;
 }
 
-export const EXIT_LABEL = { TARGET: "🎯 TARGET hit", SL: "🛑 SL hit", TIME_EXIT: "⏰ 15:15 exit" } as const;
+export const EXIT_LABEL = { TARGET: "🎯 TARGET hit", SL: "🛑 SL hit", TIME_EXIT: "⏰ 15:15 exit", TRAIL: "🔒 Trailing stop hit" } as const;
+
+/** Current rules + trailing stop; statuses mapped to the signals table (TRAIL kept separately for the message). */
+function exitFor(s: SignalRow, oneMin: Candle[], from: string) {
+  const ex = simulateHold(s.side, s.trigger, { sl: s.sl, target: s.target, R: s.r }, oneMin, from, s.valid_until, { hold: null, trail: true });
+  if (!ex) return null;
+  const kind = ex.status === "TIME" ? "TIME_EXIT" : ex.status === "BE" ? "TRAIL" : ex.status;
+  return { ...ex, kind: kind as keyof typeof EXIT_LABEL, status: (kind === "TRAIL" ? "SL" : kind) as "SL" | "TARGET" | "TIME_EXIT" };
+}
 
 export async function runTrack(d: TrackDeps): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
@@ -51,11 +61,11 @@ export async function runTrack(d: TrackDeps): Promise<Record<string, unknown>> {
       const patch: Partial<SignalRow> = { status: "TRIGGERED", triggered_at: `${d.today}T${m}`, reason: `trigger hit at ${m}`, entry_premium: prem ?? s.ltp ?? null };
       await d.update(s.id!, patch);
       Object.assign(s, patch);
-      await d.notify(`✅ Trend Rider · NIFTY ${s.side} TRIGGERED at ${m} — Nifty ${s.side === "CE" ? "crossed" : "fell below"} ${fmt(s.trigger)}.\n📝 Paper trade open: Buy ${fmt0(s.strike!)} ${s.side} · ${s.lots} lot(s) @ ~₹${fmt(patch.entry_premium ?? 0)}\nSL Nifty ${fmt(s.sl)} · Target Nifty ${fmt(s.target)} · exit by 15:15`);
+      await d.notify(`✅ Trend Rider · NIFTY ${s.side} TRIGGERED at ${m} — Nifty ${s.side === "CE" ? "crossed" : "fell below"} ${fmt(s.trigger)}.\n📝 Paper trade open: Buy ${fmt0(s.strike!)} ${s.side} · ${s.lots} lot(s) @ ~₹${fmt(patch.entry_premium ?? 0)}\nSL Nifty ${fmt(s.sl)} · Target Nifty ${fmt(s.target)} · trailing stop from +1R (${fmt(s.r)} pts) · exit by 15:15`);
       out[`${s.b_time}`] = "TRIGGERED";
     }
     if (s.status === "TRIGGERED") {
-      const ex = simulateExit(s.side, s.trigger, { sl: s.sl, target: s.target, R: s.r }, d.oneMin, from, s.valid_until);
+      const ex = exitFor(s, d.oneMin, from);
       if (!ex) continue; // the 15-min scan saw the trigger before the 1-min data arrived; check next minute
       if (ex.status === "TIME_EXIT" && d.now < "15:15") {
         if (s.entry_premium == null) {
@@ -74,12 +84,12 @@ export async function runTrack(d: TrackDeps): Promise<Record<string, unknown>> {
       const pts = r2((s.side === "CE" ? 1 : -1) * (ex.price - s.trigger));
       const patch: Partial<SignalRow> = {
         status: ex.status, entry_premium: entry, exit_premium: exit, closed_at: `${d.today}T${ex.exit}`, pnl_rs: pnl,
-        exit_reason: `${ex.status === "TIME_EXIT" ? "15:15 time exit" : ex.status === "SL" ? "SL hit" : "target hit"} at ${ex.exit}; Nifty ${fmt(ex.price)} (${pts >= 0 ? "+" : ""}${pts} pts, ${r2(pts / s.r)}R)`,
+        exit_reason: `${{ TIME_EXIT: "15:15 time exit", SL: "SL hit", TRAIL: "trailing stop hit", TARGET: "target hit" }[ex.kind]} at ${ex.exit}; Nifty ${fmt(ex.price)} (${pts >= 0 ? "+" : ""}${pts} pts, ${r2(pts / s.r)}R)`,
       };
       await d.update(s.id!, patch);
       Object.assign(s, patch);
       await d.notify([
-        `${EXIT_LABEL[ex.status]} — NIFTY ${fmt0(s.strike!)} ${s.side} (paper)`,
+        `${EXIT_LABEL[ex.kind]} — NIFTY ${fmt0(s.strike!)} ${s.side} (paper)`,
         `Nifty ${fmt(s.trigger)} → ${fmt(ex.price)} (${pts >= 0 ? "+" : ""}${pts} pts, ${r2(pts / s.r)}R) · ${ex.entry}–${ex.exit}`,
         `Premium ₹${fmt(entry)} → ₹${fmt(exit)} × ${qty} qty`,
         `P&L: ${pnl >= 0 ? "+" : "−"}₹${fmt0(Math.abs(pnl))} (after ₹${d.settings.cost_per_trade} costs)`,
