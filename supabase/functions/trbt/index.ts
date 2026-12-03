@@ -10,7 +10,7 @@ import { legCharges } from "../_shared/practice.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { atrSeries, ema, evaluateSetup, settingsFrom, type Side } from "../_shared/strategy.ts";
 import { candleDate, candleSlot } from "../_shared/time.ts";
-import { dayLevels, openingRange, planV2, simulateV2, V2_DEFAULTS, type V2Opts } from "../_shared/trv2.ts";
+import { dayLevels, openingRange, planV2, simulateHold, simulateV2, V2_DEFAULTS, type V2Opts } from "../_shared/trv2.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const enc = (s: string) => encodeURIComponent(s);
@@ -78,14 +78,18 @@ class Up {
   }
 }
 
-type V = { name: string; kind: "CUR" | "V2"; o?: V2Opts; win: [string, string]; max: number; bias: boolean };
+// Round 1 (2 Dec, test prefix "tr_"): CUR vs v2 level-based V15/V30/V45/V30NB/V30W — v2 lost in every form (results kept in option_bt).
+// Round 2 (3 Dec, prefix "tra_", owner chose option A): current entry/stop/2R target, different exits.
+type V = { name: string; kind: "CUR" | "V2" | "A"; o?: V2Opts; a?: { hold: number | null; trail: boolean }; win: [string, string]; max: number; bias: boolean };
+const PREFIX = "tra_";
+const W: [string, string] = ["09:30", "14:30"];
 const VARIANTS: V[] = [
-  { name: "CUR", kind: "CUR", win: ["09:30", "14:30"], max: 2, bias: false },
-  { name: "V15", kind: "V2", o: { ...V2_DEFAULTS, hold: 15 }, win: ["09:30", "14:30"], max: 3, bias: true },
-  { name: "V30", kind: "V2", o: { ...V2_DEFAULTS, hold: 30 }, win: ["09:30", "14:30"], max: 3, bias: true },
-  { name: "V45", kind: "V2", o: { ...V2_DEFAULTS, hold: 45 }, win: ["09:30", "14:30"], max: 3, bias: true },
-  { name: "V30NB", kind: "V2", o: { ...V2_DEFAULTS, hold: 30, breakeven: false }, win: ["09:30", "14:30"], max: 3, bias: true },
-  { name: "V30W", kind: "V2", o: { ...V2_DEFAULTS, hold: 30 }, win: ["10:00", "13:45"], max: 3, bias: true },
+  { name: "CUR", kind: "CUR", win: W, max: 2, bias: false },
+  { name: "C60", kind: "A", a: { hold: 60, trail: false }, win: W, max: 2, bias: false },
+  { name: "C90", kind: "A", a: { hold: 90, trail: false }, win: W, max: 2, bias: false },
+  { name: "C120", kind: "A", a: { hold: 120, trail: false }, win: W, max: 2, bias: false },
+  { name: "CTR", kind: "A", a: { hold: null, trail: true }, win: W, max: 2, bias: false },
+  { name: "C90TR", kind: "A", a: { hold: 90, trail: true }, win: W, max: 2, bias: false },
 ];
 
 Deno.serve(async (req) => {
@@ -121,17 +125,18 @@ Deno.serve(async (req) => {
         if (ev.kind === "none") continue;
         const st = ev.setup;
         for (const v of VARIANTS) {
-          const sv = state[v.name], base = { test: `tr_${v.name}`, date: day, expiry: exp, side: st.side, extra: { b_time: bSlot, trigger: st.trigger, bias } as Record<string, unknown> };
+          const sv = state[v.name], base = { test: `${PREFIX}${v.name}`, date: day, expiry: exp, side: st.side, extra: { b_time: bSlot, trigger: st.trigger, bias } as Record<string, unknown> };
           const skip = (reason: string) => rows.push({ ...base, status: "SKIPPED", reason });
           if (close < toMin(v.win[0]) || close > toMin(v.win[1])) continue; // outside this variant's window: not a setup for it
           if (v.bias && bias !== (st.side === "CE" ? "UP" : "DOWN")) { skip(bias ? "against the 09:20 bias" : "no 09:20 bias"); continue; }
           if (sv.n >= v.max) { skip("max trades for the day"); continue; }
           if (bSlot < sv.busy) { skip("previous trade still open"); continue; }
           let ex: { entry: string; exit: string; price: number; status: string } | null, plan: { sl: number; target: number; R: number };
-          if (v.kind === "CUR") {
+          if (v.kind === "CUR" || v.kind === "A") {
             const p = planFor("B", st.side, st.trigger, st.sl, st.b, at[i], lv, s);
             if (typeof p === "string") { skip(p); continue; }
-            plan = p; ex = simulateExit(st.side, st.trigger, p, oneMin, st.bClose, st.validUntil);
+            plan = p;
+            ex = v.kind === "CUR" ? simulateExit(st.side, st.trigger, p, oneMin, st.bClose, st.validUntil) : simulateHold(st.side, st.trigger, p, oneMin, st.bClose, st.validUntil, v.a!);
           } else {
             const p = planV2(st.side, st.trigger, st.b, levels, v.o!);
             if (typeof p === "string") { skip(p); continue; }
@@ -155,7 +160,7 @@ Deno.serve(async (req) => {
         }
       }
     }
-    const del = await db.from("option_bt").delete().like("test", "tr\\_%").gte("date", from).lte("date", to);
+    const del = await db.from("option_bt").delete().like("test", `${PREFIX.slice(0, -1)}\\_%`).gte("date", from).lte("date", to);
     if (del.error) throw new Error(del.error.message);
     for (let k = 0; k < rows.length; k += 500) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 500)); if (ins.error) throw new Error(ins.error.message); }
     const sum: Record<string, { n: number; pnl: number; win: number }> = {};

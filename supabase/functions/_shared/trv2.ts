@@ -68,6 +68,32 @@ export function simulateV2(side: Side, trigger: number, plan: V2Plan, oneMin: Ca
   return { entry, exit: l ? candleSlot(l.t) : entry, price: l ? l.c : trigger, status: "TIME" };
 }
 
+/** Research option A (3 Dec 2026): CURRENT stop/target, plus an optional time exit `hold` min after entry (null → 15:15)
+ *  and an optional trailing stop (from +1R: stop to entry, then 1R behind the best price, effective from the next minute). */
+export function simulateHold(side: Side, trigger: number, plan: { sl: number; target: number; R: number }, oneMin: Candle[], fromSlot: string, toSlot: string,
+  o: { hold: number | null; trail: boolean }): V2Exit | { entry: string; exit: string; price: number; status: "TRAIL" } | null {
+  const up = side === "CE", dir = up ? 1 : -1;
+  const win = oneMin.filter((c) => { const s = candleSlot(c.t); return s >= fromSlot && s < toSlot; });
+  const ei = win.findIndex((c) => (up ? c.h >= trigger : c.l <= trigger));
+  if (ei < 0) return null;
+  const entry = candleSlot(win[ei].t);
+  const last = o.hold == null ? null : toMin(entry) + o.hold < toMin("15:15") ? hhmm(toMin(entry) + o.hold) : null;
+  const rest = oneMin.filter((c) => { const s = candleSlot(c.t); return s >= entry && s < "15:15"; });
+  let sl = plan.sl, trailed = false, best = trigger;
+  for (const c of rest) {
+    const s = candleSlot(c.t);
+    if (last && s === last) return { entry, exit: s, price: c.o, status: "TIME" };
+    if (up ? c.l <= sl : c.h >= sl) return { entry, exit: s, price: sl, status: trailed ? "TRAIL" : "SL" };
+    if (up ? c.h >= plan.target : c.l <= plan.target) return { entry, exit: s, price: plan.target, status: "TARGET" };
+    if (o.trail) {
+      best = up ? Math.max(best, c.h) : Math.min(best, c.l);
+      if (dir * (best - trigger) >= plan.R) { const n = best - dir * plan.R; if (up ? n > sl : n < sl) { sl = n; trailed = true; } }
+    }
+  }
+  const l = rest[rest.length - 1];
+  return { entry, exit: "15:15", price: l ? l.c : trigger, status: "TIME" };
+}
+
 /** Opening range high/low from 1-min candles 09:15–09:29. */
 export function openingRange(oneMin: Candle[]): { h: number | null; l: number | null } {
   const r = oneMin.filter((c) => { const s = candleSlot(c.t); return s >= "09:15" && s < "09:30"; });

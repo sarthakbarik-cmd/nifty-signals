@@ -1,4 +1,4 @@
-import { dayLevels, openingRange, planV2, simulateV2, V2_DEFAULTS } from "../functions/_shared/trv2.ts";
+import { dayLevels, openingRange, planV2, simulateHold, simulateV2, V2_DEFAULTS } from "../functions/_shared/trv2.ts";
 import { eq, ok } from "./helpers.ts";
 
 const LV = { P: 25650, BC: 25640, TC: 25660, R1: 25720, R2: 25790, S1: 25580, S2: 25510, PDH: 25700, PDL: 25600, PDC: 25630, cpr_width: 20,
@@ -29,6 +29,19 @@ Deno.test("simulate: target, stop, breakeven and the 30-minute exit", () => {
   const t = simulateV2("PE", 25623, plan, slow, "10:00", "10:15")!;
   eq([t.status, t.entry, t.exit], ["TIME", "10:00", "10:30"]);
   eq(simulateV2("PE", 25600, plan, slow, "10:00", "10:15"), null); // never triggered
+});
+
+Deno.test("option A: current stop/target with time exit and trailing stop", () => {
+  const plan = { sl: 25650, target: 25570, R: 20 }; // short at 25,610
+  const run = Array.from({ length: 100 }, (_, i) => { const h = Math.floor(i / 60) + 10, mm = i % 60;
+    return m(`${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`, 25612, 25615, 25605, 25611); });
+  const t = simulateHold("PE", 25610, plan, run, "10:00", "10:15", { hold: 60, trail: false })!;
+  eq([t.status, t.exit, t.price], ["TIME", "11:00", 25612]);
+  // falls 25 (> 1R) then bounces to 25,610 → trail stop at 25,585+20 = 25,605 hit
+  const tr = [m("10:00", 25612, 25612, 25609, 25609), m("10:01", 25609, 25609, 25585, 25590), m("10:02", 25590, 25610, 25588, 25608)];
+  const x = simulateHold("PE", 25610, plan, tr, "10:00", "10:15", { hold: null, trail: true })!;
+  eq([x.status, x.exit, x.price], ["TRAIL", "10:02", 25605]);
+  eq(simulateHold("PE", 25610, plan, tr, "10:00", "10:15", { hold: null, trail: false })?.status, "TIME");
 });
 
 Deno.test("opening range", () => {
