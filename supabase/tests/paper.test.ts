@@ -106,15 +106,19 @@ Deno.test("track: stays open before 15:15, time-exits at 15:15 with the 15:14 pr
   ok(t2.msgs[0].startsWith("🛑 SL hit"));
 });
 
-Deno.test("track: trailing stop — +1R moves the stop up, the pullback exits in profit (stored as SL)", async () => {
-  // CE trigger 24,224, R 40: high 24,270 (+46) → stop 24,230; next minute dips to 24,228 → out at 24,230 (+6 pts)
+Deno.test("track: 90-min time exit — open until the 90th minute closes, then out (stored as TIME_EXIT)", async () => {
+  // CE entry 10:47; drifts without SL (24,184) or target (24,304) → exit at the 12:17 open
   const s = sig({ status: "TRIGGERED", entry_premium: 100 });
-  const idx = [m("10:47", 24212, 24226, 24211, 24225), m("10:55", 24250, 24270, 24248, 24265), m("10:56", 24265, 24266, 24228, 24232)];
-  const t = trackDeps([s], idx, [m("10:56", 103, 104, 102, 103)], "10:57");
+  const idx = [m("10:47", 24212, 24226, 24211, 24225), m("12:16", 24240, 24245, 24235, 24241)];
+  const opt = [m("10:47", 100, 101, 99, 100), m("12:17", 108, 109, 107, 108)];
+  const t = trackDeps([s], idx, opt, "12:17");
   await runTrack(t.d);
-  eq([s.status, s.pnl_rs], ["SL", Math.round((103 - 100) * 65 - 60)]);
-  ok(String(s.exit_reason).startsWith("trailing stop hit at 10:56; Nifty 24,230"), String(s.exit_reason));
-  ok(t.msgs[0].startsWith("🔒 Trailing stop hit"));
+  eq(s.status, "TRIGGERED"); // 12:17 candle not closed yet
+  t.d.oneMin = [...idx, m("12:17", 24242, 24250, 24240, 24248)]; t.d.now = "12:18";
+  await runTrack(t.d);
+  eq([s.status, s.exit_premium, s.pnl_rs, s.closed_at], ["TIME_EXIT", 108, Math.round(8 * 65 - 60), "2026-11-25T12:17"]);
+  ok(String(s.exit_reason).startsWith("90-min time exit at 12:17; Nifty 24,242"), String(s.exit_reason));
+  ok(t.msgs[0].startsWith("⏱ 90-min exit"));
 });
 
 Deno.test("premiumAt uses the minute's close or the nearest earlier one", () => {
