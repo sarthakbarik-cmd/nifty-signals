@@ -141,11 +141,13 @@ Deno.test("holiday filter keeps NSE/NFO trading holidays only", () => {
 Deno.test("no order endpoints anywhere in the functions (spec §1/§13)", async () => {
   const root = new URL("../functions/", import.meta.url);
   const bad = /\/order|\/gtt|place_?order|modify_?order|cancel_?order/i;
+  // the only exceptions: READ-ONLY order book + order history (trader journal, coach data, owner 5 Dec 2026), always plain GETs
+  const readOnly = /up\("\/v2\/order\/retrieve-all"\)|up\(`\/v2\/order\/history\?order_id=\$\{enc\(String\(o\.order_id\)\)\}`\)/g;
   async function walk(dir: URL) {
     for await (const e of Deno.readDir(dir)) {
       const p = new URL(e.name + (e.isDirectory ? "/" : ""), dir);
       if (e.isDirectory) await walk(p);
-      else if (e.name.endsWith(".ts")) ok(!bad.test(await Deno.readTextFile(p)), `order endpoint found in ${p.pathname}`);
+      else if (e.name.endsWith(".ts")) ok(!bad.test((await Deno.readTextFile(p)).replace(readOnly, "")), `order endpoint found in ${p.pathname}`);
     }
   }
   await walk(root);

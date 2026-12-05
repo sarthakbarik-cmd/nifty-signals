@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
   <script>try { const t = localStorage.getItem("nd-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <link rel="stylesheet" href="style.css?v=20261202j" />
+  <link rel="stylesheet" href="style.css?v=20261205a" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -203,6 +203,12 @@
                   <label>Target (pts)<input id="p-tgt" type="number" min="0" step="0.5" placeholder="none" inputmode="decimal"><small id="p-tgt-px"></small></label>
                 </div>
                 <label class="p-check"><input id="p-trail" type="checkbox"> Trail SL <span class="info" title="At +1×SL the SL moves to entry, at +1.5×SL it locks +0.5×SL, then follows 1×SL below the high.">ⓘ</span></label>
+                <div class="p-tag" aria-label="Why this trade (for the coach)">
+                  <div class="p-tag-row"><span>Why</span><div class="seg" id="p-why" role="radiogroup">
+                    <button type="button" data-v="SIGNAL" role="radio">Signal</button><button type="button" data-v="LEVEL" role="radio">Level</button><button type="button" data-v="VIEW" role="radio">My view</button></div></div>
+                  <div class="p-tag-row"><span>Confidence</span><div class="seg" id="p-conf" role="radiogroup">
+                    <button type="button" data-v="1" role="radio">1 low</button><button type="button" data-v="2" role="radio">2</button><button type="button" data-v="3" role="radio">3 high</button></div></div>
+                </div>
                 <div id="p-preview" class="costs"></div>
                 <details id="p-breakdown" class="breakdown"><summary>Charges breakdown</summary><div id="p-breakdown-body"></div></details>
                 <button id="p-buy" class="primary big" disabled>Paper Buy</button>
@@ -388,7 +394,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js?v=20261202j"></script>
-  <script type="module" src="app.js?v=20261202j"></script>
+  <script src="config.js?v=20261205a"></script>
+  <script type="module" src="app.js?v=20261205a"></script>
 </body>
 </html>

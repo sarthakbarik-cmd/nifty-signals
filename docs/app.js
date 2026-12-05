@@ -1,6 +1,6 @@
 // Dashboard: Today (levels, Phase 2) and Data (candles, Phase 1) — Supabase edition.
 // Reads tables through owner-only RLS and calls the `api` Edge Function. No order actions anywhere.
-import { LiveChart, LiveFeed } from "./live.js?v=20261202j"; // ?v= : bump with index.html so files always match
+import { LiveChart, LiveFeed } from "./live.js?v=20261205a"; // ?v= : bump with index.html so files always match
 const { supabaseUrl, supabaseKey } = window.NIFTY_CONFIG;
 const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
 
@@ -1055,6 +1055,16 @@ function renderTicket() {
   if (avail != null && avail - need < 0) $("p-buy").disabled = true;
 }
 ["p-lots", "p-sl", "p-tgt", "p-trail"].forEach((id) => ($(id).oninput = renderTicket));
+// coach tag (optional): tap to pick, tap again to clear; reset after each order
+const TAG = { why: null, conf: null };
+function tagChips(id, key) {
+  const box = $(id);
+  const paint = () => box.querySelectorAll("button").forEach((b) => { const on = b.dataset.v === TAG[key]; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
+  box.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; TAG[key] = TAG[key] === b.dataset.v ? null : b.dataset.v; paint(); };
+  return paint;
+}
+const paintWhy = tagChips("p-why", "why"), paintConf = tagChips("p-conf", "conf");
+paintWhy(); paintConf();
 $("p-lots-dn").onclick = () => { $("p-lots").value = Math.max(1, (+$("p-lots").value || 1) - 1); renderTicket(); };
 $("p-lots-up").onclick = () => { $("p-lots").value = Math.min(100, (+$("p-lots").value || 1) + 1); renderTicket(); };
 // phone: the order form is a bottom sheet
@@ -1080,7 +1090,9 @@ $("p-buy").onclick = async () => {
   $("p-buy").disabled = true; $("p-msg").textContent = "";
   const lots = +$("p-lots").value, name = `${num(P.sel.strike, 0)} ${P.sel.side}`;
   try {
-    const st = await trader("place", { u: P.u, key: P.sel.key, lots, tgt_pts: +$("p-tgt").value || 0, sl_pts: +$("p-sl").value || 0, trail: $("p-trail").checked });
+    const st = await trader("place", { u: P.u, key: P.sel.key, lots, tgt_pts: +$("p-tgt").value || 0, sl_pts: +$("p-sl").value || 0, trail: $("p-trail").checked,
+      tag_reason: TAG.why, tag_conf: TAG.conf ? +TAG.conf : null });
+    TAG.why = TAG.conf = null; paintWhy(); paintConf();
     renderPracticeState(st); sheet(false);
     const t = (st.trades ?? []).filter((x) => x.status === "OPEN").pop();
     toast(`✅ Bought ${lots} lot ${P.u} ${name}${t ? ` @ ₹${num(t.entry_price)}` : ""}`);
@@ -1504,15 +1516,16 @@ $("btn-backup").onclick = async () => {
   const b = $("btn-backup"); b.disabled = true; $("backup-msg").textContent = "Collecting…";
   try {
     const all = (t, order) => rows(sb.from(t).select("*").order(order).limit(100000));
-    const [days, trades, prac, sig, cfgRows] = await Promise.all([all("real_days", "date"), all("real_trades", "date"), all("practice_trades", "id"),
-      all("signal_alerts", "id"), rows(sb.from("app_config").select("key,value,updated_at").in("key", ["settings", "rules_pending", "month_lock"]))]);
+    const [days, trades, prac, sig, orders, events, cfgRows] = await Promise.all([all("real_days", "date"), all("real_trades", "date"), all("practice_trades", "id"),
+      all("signal_alerts", "id"), all("real_orders", "date"), all("practice_events", "id"), rows(sb.from("app_config").select("key,value,updated_at").in("key", ["settings", "rules_pending", "month_lock"]))]);
     const settings = cfgRows.flatMap((r) => r.key === "settings" ? Object.entries(r.value ?? {}).map(([k, v]) => ({ section: "settings", key: k, value: v, updated_at: r.updated_at }))
       : [{ section: r.key, key: "", value: r.value, updated_at: r.updated_at }]);
     const today = istToday();
     const files = [
       { name: "real_days.csv", text: csv(days) }, { name: "real_trades.csv", text: csv(trades) }, { name: "practice_trades.csv", text: csv(prac) },
       { name: "signal_alerts.csv", text: csv(sig) }, { name: "rules_and_settings.csv", text: csv(settings) },
-      { name: "README.txt", text: `Nifty Desk backup · ${today}\r\nreal_days: ${days.length} · real_trades: ${trades.length} · practice_trades: ${prac.length} · signal_alerts: ${sig.length}\r\nTimes ending in Z are UTC (add 5:30 for IST).\r\n` },
+      { name: "real_orders.csv", text: csv(orders) }, { name: "practice_sl_changes.csv", text: csv(events) },
+      { name: "README.txt", text: `Nifty Desk backup · ${today}\r\nreal_days: ${days.length} · real_trades: ${trades.length} · practice_trades: ${prac.length} · signal_alerts: ${sig.length} · real_orders: ${orders.length} · practice_sl_changes: ${events.length}\r\nTimes ending in Z are UTC (add 5:30 for IST).\r\n` },
     ];
     const url = URL.createObjectURL(zip(files)), a = document.createElement("a");
     a.href = url; a.download = `nifty-desk-backup-${today}.zip`; document.body.appendChild(a); a.click(); a.remove();

@@ -231,7 +231,9 @@ async function journal(force = false) {
     const ins = await db.from("real_trades").insert(trades.map((t) => ({ date, ...t })));
     if (ins.error) throw new Error(ins.error.message);
   }
-  await log("info", `journal ${date}: ${pnl >= 0 ? "+" : ""}${pnl}, ${trades.length} trades`, { row, trades: trades.length });
+  let orders = 0;
+  try { orders = await saveOrders(date); } catch (e) { await log("warn", `order book not saved: ${(e as Error).message}`); }
+  await log("info", `journal ${date}: ${pnl >= 0 ? "+" : ""}${pnl}, ${trades.length} trades, ${orders} orders`, { row, trades: trades.length, orders });
   let report: string | null = null;
   try { report = await sendReport(date); } catch (e) { await log("error", `day report failed: ${(e as Error).message}`); }
   // last trading day of the month: the monthly report (with the 50% invest reminder)
@@ -240,6 +242,23 @@ async function journal(force = false) {
     try { month = await sendMonthReport(date.slice(0, 7)); } catch (e) { await log("error", `month report failed: ${(e as Error).message}`); }
   }
   return { date, row, trades: trades.length, report_sent: Boolean(report), month_report_sent: Boolean(month) };
+}
+
+/** Coach data: today's Upstox order book (READ-ONLY GETs), with the full history of stop-loss orders. */
+async function saveOrders(date: string): Promise<number> {
+  const list = ((await up("/v2/order/retrieve-all")).data ?? []) as Record<string, any>[];
+  const rows = [];
+  for (const o of list) {
+    const isSl = /^SL/.test(String(o.order_type ?? ""));
+    const history = isSl ? ((await up(`/v2/order/history?order_id=${enc(String(o.order_id))}`)).data ?? []).map((h: any) => ({
+      at: h.order_timestamp ?? h.exchange_timestamp ?? null, status: h.status, price: h.price, trigger_price: h.trigger_price, qty: h.quantity })) : null;
+    rows.push({ date, order_id: String(o.order_id), placed_at: o.order_timestamp ?? null, symbol: o.trading_symbol ?? o.tradingsymbol ?? null,
+      instrument_token: o.instrument_token ?? null, txn: o.transaction_type ?? null, order_type: o.order_type ?? null, product: o.product ?? null,
+      qty: Number(o.quantity) || null, filled_qty: Number(o.filled_quantity) || 0, price: Number(o.price) || null, trigger_price: Number(o.trigger_price) || null,
+      avg_price: Number(o.average_price) || null, status: o.status ?? null, status_message: o.status_message ?? null, tag: o.tag ?? null, history });
+  }
+  if (rows.length) { const r = await db.from("real_orders").upsert(rows); if (r.error) throw new Error(r.error.message); }
+  return rows.length;
 }
 
 /** End-of-day report: 1) real Upstox (journal), 2) paper strategies, 3) Practice Desk. */
@@ -585,7 +604,7 @@ Deno.serve(async (req) => {
         const r = await rules(), now = new Date(), { date, hhmm } = ist(now);
         if (hhmm < "09:15" || hhmm >= "15:15") throw new HttpError(400, "practice trades only 09:15–15:15");
         const qty = lots * Number(con.lot_size);
-        const ltp = (await ltps([con.instrument_key]))[con.instrument_key];
+        const px = await ltps([con.instrument_key, u.key]), ltp = px[con.instrument_key];
         if (!ltp) throw new HttpError(502, "no live price for this option");
         const entry = Math.round((ltp + r.slippage) * 100) / 100, buyCharges = legCharges(entry * qty, "BUY").total;
         const gate = practiceGate(await accountTrades(r), entry * qty, r, buyCharges);
@@ -593,7 +612,10 @@ Deno.serve(async (req) => {
         const row = { date, underlying: String(body.u), instrument_key: con.instrument_key, symbol: con.trading_symbol, side: con.instrument_type,
           strike: Number(con.strike_price), expiry: String(con.expiry).slice(0, 10), lots, lot_size: Number(con.lot_size), qty, entry_at: now.toISOString(),
           entry_price: entry, sl_pts: sl, tgt_pts: tgt, sl_price: sl > 0 ? Math.round((entry - sl) * 100) / 100 : 0, target_price: tgt > 0 ? Math.round((entry + tgt) * 100) / 100 : 0,
-          trail: Boolean(body.trail) && sl > 0, high_water: entry, last_price: ltp, status: "OPEN", buy_charges: buyCharges };
+          trail: Boolean(body.trail) && sl > 0, high_water: entry, last_price: ltp, status: "OPEN", buy_charges: buyCharges,
+          // coach: why this trade (optional) + where the underlying was
+          tag_reason: ["SIGNAL", "LEVEL", "VIEW"].includes(body.tag_reason) ? body.tag_reason : null,
+          tag_conf: [1, 2, 3].includes(Number(body.tag_conf)) ? Number(body.tag_conf) : null, spot_at_entry: px[u.key] ?? null };
         const { error } = await db.from("practice_trades").insert(row);
         if (error) throw new Error(error.message);
         return json(await state());
@@ -631,8 +653,13 @@ Deno.serve(async (req) => {
         // sl_pts / tgt_pts switch the rule on and set the trailing step; keep the old step when there was one
         const slPts = sl > 0 ? (Number(t.sl_pts) > 0 ? Number(t.sl_pts) : Math.max(0.05, Math.round(Math.abs(t.entry_price - sl) * 100) / 100)) : 0;
         const tgPts = tg > 0 ? Math.max(0.05, Math.round(Math.abs(tg - t.entry_price) * 100) / 100) : 0;
-        await db.from("practice_trades").update({ sl_price: sl, sl_pts: slPts, target_price: tg, tgt_pts: tgPts, trail: Boolean(body.trail) && sl > 0,
-          last_price: ltp, updated_at: new Date().toISOString() }).eq("id", t.id);
+        const next = { sl_price: sl, target_price: tg, trail: Boolean(body.trail) && sl > 0 };
+        await db.from("practice_trades").update({ ...next, sl_pts: slPts, tgt_pts: tgPts, last_price: ltp, updated_at: new Date().toISOString() }).eq("id", t.id);
+        const prev = { sl_price: Number(t.sl_price), target_price: Number(t.target_price), trail: Boolean(t.trail) };
+        if (JSON.stringify(prev) !== JSON.stringify(next)) { // coach: keep every manual change
+          const ev = await db.from("practice_events").insert({ trade_id: t.id, kind: "MODIFY", ltp, old: prev, new: next });
+          if (ev.error) await log("warn", `practice event not saved: ${ev.error.message}`);
+        }
         return json(await state());
       }
       default: throw new HttpError(400, `unknown action ${action}`);
