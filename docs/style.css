@@ -102,43 +102,7 @@ body {
   box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
-/* ---------- app shell: sidebar + content */
-#app {
-  display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100vh;
-  background: linear-gradient(90deg, var(--side) 235px, var(--line) 235px 236px, transparent 236px);
-}
-.side {
-  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 22px;
-  padding: 22px 14px 16px;
-  /* fit the visible screen: Safari's 100vh includes the area behind its toolbars, which pushed Sign out below the fold */
-  height: 100dvh; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
-  padding-bottom: max(16px, env(safe-area-inset-bottom));
-}
-.side::-webkit-scrollbar { display: none; }
-.side .brand { padding: 0 8px; }
-.tabs { display: flex; flex-direction: column; gap: 3px; }
-.tabs button {
-  display: flex; align-items: center; gap: 11px; width: 100%; min-height: 38px; padding: 8px 12px;
-  border: 0; border-radius: 10px; background: transparent; color: var(--muted);
-  font: inherit; font-size: 14px; font-weight: 500; text-align: left; box-shadow: none; cursor: pointer;
-}
-.tabs button svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.tabs button:hover { background: var(--soft); color: var(--text); }
-.tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
-.nav-sect { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); padding: 16px 12px 4px; }
-.side-foot { margin-top: auto; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); font-size: 12.5px; color: var(--muted); }
-.side-status { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 600; margin-bottom: 4px; }
-.side-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
-.side-status.ok::before { background: var(--up); box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 20%, transparent); }
-.side-status.err::before { background: var(--down); }
-.reload { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 30px; margin: 6px 0 8px; padding: 4px 10px; font-size: 12px; border-radius: 8px; justify-content: center; }
-.reload svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.reload.spin svg { animation: spin 0.8s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
-#user-box { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; overflow-wrap: anywhere; }
-#user-box button { min-height: 28px; padding: 3px 10px; font-size: 12px; border-radius: 8px; }
-
-.content { padding: 30px 36px 60px; max-width: 1180px; width: 100%; }
+.content { padding: 30px 36px 60px; max-width: 1240px; width: 100%; margin: 0 auto; }
 .pagehead { margin-bottom: 22px; }
 .pagehead h1 { font-size: 26px; font-weight: 650; letter-spacing: -0.025em; margin: 0; line-height: 1.2; }
 .pagehead p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
@@ -310,8 +274,9 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 /* ---------- layouts shared by laptop + iPad */
-/* Overview: chart left, tiles (2×2) + broker + guard right. Tall live chart that fills the screen height. */
+/* Overview: chart left; connection, tiles (real account wide, then practice + Trend Rider) and today's signals right. */
 .ov-col .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ov-col .tiles .tile:first-child { grid-column: 1 / -1; }
 .ov-col .tile { padding: 14px 16px; }
 .ov-col .tile b { font-size: 22px; }
 #lv-chart.live, #pc-chart.chart-box.live { height: clamp(380px, calc(100vh - 250px), 760px); }
@@ -331,35 +296,11 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 /* two cards side by side (Account Guard) */
 .cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; align-items: start; }
 
-/* ---------- iPad / tablet (761–1366 px): icon-only sidebar */
-@media (min-width: 761px) and (max-width: 1366px) {
-  #app { grid-template-columns: 72px minmax(0, 1fr); background: linear-gradient(90deg, var(--side) 71px, var(--line) 71px 72px, transparent 72px); }
-  .side { padding: 18px 10px 14px; gap: 18px; align-items: center; padding-top: max(18px, env(safe-area-inset-top)); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
-  .side .brand { padding: 0; }
-  .side .brand > div:last-child { display: none; }
-  .logo { width: 40px; height: 40px; border-radius: 11px; font-size: 16px; }
-  .tabs { align-items: center; gap: 6px; }
-  .tabs button { width: 52px; height: 52px; min-height: 52px; padding: 0; justify-content: center; font-size: 0; gap: 0; border-radius: 14px; }
-  .tabs button svg { width: 22px; height: 22px; }
-  .nav-sect { font-size: 0; padding: 6px 0; width: 28px; border-top: 1px solid var(--line); margin-top: 6px; }
-  .side-foot { padding: 10px 0 0; border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-  .side-status { font-size: 0; margin: 0; }
-  .side-status::before { width: 10px; height: 10px; }
-  .reload { width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0; border-radius: 12px; }
-  .foot-btns { flex-direction: column; margin: 0; }
-  .reload span { display: none; }
-  .reload svg { width: 19px; height: 19px; }
-  #user-box { font-size: 0; justify-content: center; }
-  #user-box button { font-size: 11px; padding: 4px 6px; min-height: 32px; border-radius: 8px; }
-  .content { padding: 24px 24px 48px; padding-right: max(24px, env(safe-area-inset-right)); max-width: none; }
-  .pagehead { margin-bottom: 16px; }
-}
-
 /* ---------- narrower screens (iPad portrait and below): stack */
 @media (max-width: 1000px) {
   .ov-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .ov-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; align-items: start; }
-  .ov-col .tiles { grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ov-col { display: block; }
+  .ov-col .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #lv-chart.live { height: clamp(360px, 48vh, 600px); }
   .pd-grid { grid-template-columns: minmax(0, 1fr); }
   .pd-main, .pd-side, .pd-book { grid-column: 1; grid-row: auto; position: static; }
@@ -378,29 +319,9 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
   .ladder-p td { padding: 4px 6px; }
 }
 
-/* ---------- phone: sidebar becomes a top bar */
+/* ---------- phone */
 @media (max-width: 760px) {
-  #app { display: block; background: none; }
-  .side {
-    position: sticky; top: 0; z-index: 5; height: auto; max-height: none; overflow: visible; display: grid; grid-template-columns: 1fr auto; gap: 10px 8px;
-    padding: 12px 16px 10px; border-right: 0; border-bottom: 1px solid var(--line);
-    background: color-mix(in srgb, var(--side) 88%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
-  }
-  .side .brand { padding: 0; grid-row: 1; grid-column: 1; }
-  .side .brand small { display: none; }
-  .side-foot { grid-row: 1; grid-column: 2; margin: 0; padding: 0; border: 0; background: none; align-self: center; }
-  .side-status { display: none; }
-  .side-foot { display: flex; align-items: center; gap: 8px; }
-  .reload { width: 36px; min-height: 34px; margin: 0; padding: 0; }
-  .reload span { display: none; }
-  #user-box { font-size: 0; }
-  #user-box button { font-size: 12px; }
-  .tabs { grid-row: 2; grid-column: 1 / -1; flex-direction: row; overflow-x: auto; scrollbar-width: none; gap: 4px; margin: 0 -16px; padding: 0 16px; }
-  .tabs::-webkit-scrollbar { display: none; }
-  .tabs button { width: auto; flex: 0 0 auto; min-height: 34px; padding: 6px 12px; font-size: 13.5px; gap: 7px; }
-  .tabs button svg { width: 15px; height: 15px; }
-  .nav-sect { display: none; }
-  .content { padding: 18px 16px 40px; }
+  .content { padding: 14px 16px 40px; padding-top: max(14px, env(safe-area-inset-top)); }
   .pagehead h1 { font-size: 23px; }
   .card { padding: 16px; border-radius: 14px; margin-bottom: 14px; }
   .tiles { gap: 10px; margin-bottom: 14px; }
@@ -409,9 +330,7 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
   .setup { grid-template-columns: minmax(0, 1fr) auto; }
   .setup .pill { grid-column: 1 / -1; justify-self: start; }
   .ov-col, .pd-side { grid-template-columns: minmax(0, 1fr); }
-  .ov-col .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #lv-chart.live, #pc-chart.chart-box.live { height: 320px; }
-  .side { padding-top: max(12px, env(safe-area-inset-top)); }
 }
 
 /* ---------- Signals tab (Signal Desk alert cards) + clickable Overview tiles */
@@ -432,10 +351,6 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 .closed-note b { font-size: 15px; }
 .closed-note span { font-size: 13px; color: var(--muted); line-height: 1.5; }
 
-/* ---------- sidebar foot buttons (reload, settings) + Overview connection line + Settings page */
-.foot-btns { display: flex; gap: 6px; margin: 6px 0 2px; }
-.foot-btns .reload { margin: 0; flex: 1; }
-.reload[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; }
 .conn-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; width: 100%; text-align: left; padding: 12px 16px; border-radius: var(--radius);
   background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; color: var(--text); margin-bottom: 16px; }
 .conn-line:hover { border-color: var(--accent); }
@@ -454,9 +369,6 @@ button.ltp { min-width: 84px; min-height: 32px; padding: 4px 10px; font-variant-
 .rules-tbl tr.changed td { background: var(--accent-soft); }
 .rules-tbl .eff { font-size: 12px; }
 .pending-box { margin: 10px 0; padding: 10px 12px; border: 1px dashed var(--warn); border-radius: 10px; font-size: 13px; }
-#tab-settings h3 { margin: 16px 0 8px; font-size: 13.5px; }
-@media (min-width: 761px) and (max-width: 1366px) { .foot-btns { flex-direction: column; margin: 0; } .foot-btns .reload { flex: none; } }
-@media (max-width: 760px) { .foot-btns { margin: 0; } .foot-btns .reload { flex: none; } }
 .ov-col > .conn-line { grid-column: 1 / -1; }
 
 /* =====================================================================  Practice Desk 2 (owner, 2 Dec 2026): broker-style sub-tabs */
@@ -567,3 +479,107 @@ table.chain button.ltp:hover { border-color: var(--line); }
 .stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .stepper input { -moz-appearance: textfield; }
 @media (max-width: 760px) { #pc-chart.chart-box.live { height: 260px; } }
+
+/* =====================================================================  3-tab layout (owner, 6 Dec 2026): look only */
+/* navigation: bottom tab bar on phone / iPad portrait, slim rail from 1024 px (iPad landscape, laptop) */
+.nav { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: flex; align-items: stretch; gap: 4px;
+  padding: 6px 10px calc(6px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--card) 92%, transparent);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--line); }
+.nav .logo, .nav .nav-foot { display: none; }
+.nav button[data-tab] { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; padding: 4px;
+  border: 0; border-radius: 12px; background: none; box-shadow: none; color: var(--muted); font-size: 11.5px; font-weight: 550; }
+.nav button[data-tab] svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nav button[data-tab][aria-selected="true"] { color: var(--accent); }
+.nav button[data-tab][aria-selected="true"] svg { stroke-width: 2.1; }
+#app { min-height: 100vh; padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
+.reload svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.reload.spin svg { animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.side-status { font-size: 0; display: grid; place-items: center; }
+.side-status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
+.side-status.ok::before { background: var(--up); box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 20%, transparent); }
+.side-status.err::before { background: var(--down); }
+@media (min-width: 1024px) {
+  #app { padding-bottom: 0; padding-left: 88px; }
+  .nav { top: 0; right: auto; width: 88px; flex-direction: column; gap: 6px; padding: max(18px, env(safe-area-inset-top)) 10px max(14px, env(safe-area-inset-bottom));
+    border-top: 0; border-right: 1px solid var(--line); background: var(--side); }
+  .nav .logo { display: grid; width: 40px; height: 40px; border-radius: 11px; font-size: 16px; margin: 0 auto 14px; }
+  .nav button[data-tab] { flex: none; min-height: 64px; }
+  .nav button[data-tab]:hover { background: var(--soft); color: var(--text); }
+  .nav button[data-tab][aria-selected="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+  .nav .nav-foot { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: auto; }
+  .nav .reload { width: 44px; height: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; border-radius: 12px; }
+}
+.toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
+@media (min-width: 1024px) { .toast { bottom: calc(22px + env(safe-area-inset-bottom)); } }
+
+/* page heads, sub-tabs, ⚙ */
+.ac-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.icon-btn { width: 44px; height: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; border-radius: 12px; flex: none;
+  background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); color: var(--muted); }
+.icon-btn svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn.on { background: var(--accent-soft); color: var(--accent-ink); border-color: transparent; }
+.sub-tabs { margin-bottom: 16px; }
+.sub-tabs button, #rp-tabs button, #jr-range button, #hist-range button { min-height: 36px; font-size: 13.5px; }
+#rp-tabs, #jr-range { margin-bottom: 14px; }
+#pd-tabs em { font-style: normal; margin-left: 5px; background: var(--accent); color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 11px; font-weight: 600; }
+.pd-head { grid-template-columns: auto 1fr; }
+.pd-head .sub-tabs { grid-column: 1 / -1; margin: 0; }
+.pd-stats { justify-content: flex-end; }
+@media (max-width: 760px) { .pd-head { margin: -4px -16px 12px; padding: 6px 16px 10px; } .pd-stats { justify-content: space-between; } }
+
+/* Overview: alert banner (only when something needs you), signals card, "why no signal" */
+.ov-alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -6px 0 16px; padding: 10px 12px 10px 16px;
+  border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 12%, var(--card)); color: var(--warn); font-size: 14px; font-weight: 550;
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
+.ov-alert button { flex: none; color: #fff; background: var(--warn); border-color: var(--warn); }
+.ov-alert.info { background: color-mix(in srgb, var(--down) 9%, var(--card)); color: var(--down); border-color: color-mix(in srgb, var(--down) 25%, transparent); }
+.ov-alert.info button { background: var(--down); border-color: var(--down); }
+.ov-sig .sd-cards { grid-template-columns: minmax(0, 1fr); }
+.ov-sig #sd-today > .hint { margin: 0; }
+.why { margin-top: 12px; padding: 9px 12px; border-radius: 10px; background: var(--soft); font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.why b { color: var(--text); }
+@media (min-width: 701px) and (max-width: 1000px) { .ov-sig .sd-cards { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); } }
+@media (max-width: 760px) {
+  .ov-col .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ov-col .tiles .tile:first-child { grid-column: 1 / -1; }
+  .ov-alert { margin-top: -4px; }
+}
+
+/* folding cards (Key levels, Funds, Trend Rider setups) and the Settings list */
+details.fold > summary, details.set > summary { list-style: none; display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; cursor: pointer; }
+details.fold > summary::-webkit-details-marker, details.set > summary::-webkit-details-marker { display: none; }
+details.fold > summary h2 { margin: 0; }
+details.fold > summary::after, details.set > summary::after { content: "›"; margin-left: auto; color: var(--faint); font-size: 20px; line-height: 1; transition: transform .15s ease; }
+details.fold[open] > summary::after, details.set[open] > summary::after { transform: rotate(90deg); }
+details.fold[open] > summary { margin-bottom: 14px; }
+.lv-nav { margin-bottom: 12px; }
+#at-settings { max-width: 860px; }
+details.set { padding: 0; margin-bottom: 10px; }
+details.set > summary { padding: 16px 20px; min-height: 58px; }
+details.set > summary b { font-size: 15px; font-weight: 650; }
+details.set > summary span { color: var(--muted); font-size: 13px; }
+details.set > :not(summary) { margin-left: 20px; margin-right: 20px; }
+details.set[open] { padding-bottom: 16px; }
+details.set[open] > summary { border-bottom: 1px solid var(--line-soft); margin-bottom: 6px; }
+details.set h3 { margin: 16px 20px 8px; font-size: 12px; }
+#user-box { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; overflow-wrap: anywhere; }
+.rules-line { margin: 0; }
+
+/* Practice: today's signal chips */
+.chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 0 14px; padding: 2px 1px 4px; }
+.chips:empty { display: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 12px; border-radius: 12px; font-size: 13px; font-weight: 500;
+  background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); white-space: nowrap; }
+.chip.long { border-left: 3px solid var(--up); } .chip.short { border-left: 3px solid var(--down); }
+.chip span { color: var(--muted); } .chip em { font-style: normal; font-weight: 600; font-size: 12px; }
+.chip:disabled { opacity: 1; cursor: default; box-shadow: none; }
+.chip:not(:disabled) { border-color: var(--accent); }
+details.set > summary { flex-wrap: nowrap; }
+details.set > summary span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 761px) { .sub-tabs, #rp-tabs, #jr-range, #hist-range { max-width: 560px; } }
+@media (min-width: 761px) and (max-width: 1000px) { .ov-col .tiles .tile:first-child { grid-column: auto; } }
+.seg button.on { background: color-mix(in srgb, var(--text) 9%, var(--card)); }
+:root[data-theme="light"] .seg button.on { background: var(--card); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .seg button.on { background: var(--card); } }

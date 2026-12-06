@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
   <script>try { const t = localStorage.getItem("nd-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <link rel="stylesheet" href="style.css?v=20261205a" />
+  <link rel="stylesheet" href="style.css?v=20261206a" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -35,33 +35,26 @@
   </main>
 
   <div id="app" class="hidden">
-    <aside class="side">
-      <div class="brand"><div class="logo">N</div><div><b>Nifty Desk</b><small>Signals · Practice · Guard</small></div></div>
-      <nav class="tabs" role="tablist">
-        <button role="tab" data-tab="today" title="Overview" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5"/></svg>Overview</button>
-        <button role="tab" data-tab="practice" title="Practice Desk" aria-selected="false"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/></svg>Practice Desk</button>
-        <button role="tab" data-tab="signals" title="Signals" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Signals</button>
-        <button role="tab" data-tab="results" title="Performance" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M5 20V11M11 20V5M17 20v-7M3 20h18"/></svg>Performance</button>
-        <button role="tab" data-tab="guard" title="Account Guard" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 3.5v5c0 4.6-3.2 7.9-7.5 9-4.3-1.1-7.5-4.4-7.5-9v-5z"/></svg>Account Guard</button>
-        <span class="nav-sect">System</span>
-        <button role="tab" data-tab="data" title="Data &amp; Logs" aria-selected="false"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/></svg>Data &amp; Logs</button>
-      </nav>
-      <div class="side-foot">
-        <div id="side-status" class="side-status">–</div>
-        <div class="foot-btns">
-          <button id="btn-reload" class="reload" title="Reload app" aria-label="Reload app"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg><span>Reload</span></button>
-          <button id="btn-settings" class="reload" data-tab="settings" title="Settings" aria-label="Settings" aria-selected="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button>
-        </div>
+    <!-- 3 tabs (owner, 6 Dec 2026): bottom bar on phone / iPad portrait, slim rail on iPad landscape / laptop -->
+    <nav class="nav" id="nav" role="tablist" aria-label="Main">
+      <div class="logo" aria-hidden="true">N</div>
+      <button role="tab" data-tab="today" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5"/></svg><span>Overview</span></button>
+      <button role="tab" data-tab="practice" aria-selected="false"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/></svg><span>Practice</span></button>
+      <button role="tab" data-tab="account" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 3.5v5c0 4.6-3.2 7.9-7.5 9-4.3-1.1-7.5-4.4-7.5-9v-5z"/></svg><span>Account</span></button>
+      <div class="nav-foot">
+        <div id="side-status" class="side-status" title="Upstox">–</div>
+        <button id="btn-reload" class="reload" title="Reload app" aria-label="Reload app"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg></button>
       </div>
-    </aside>
+    </nav>
 
     <main class="content">
       <!-- ================= OVERVIEW ================= -->
       <div id="tab-today">
         <div class="pagehead"><h1>Overview</h1><p id="ov-sub">Signals, levels and today's discipline at a glance.</p></div>
+        <div id="ov-alert" class="ov-alert hidden" role="alert"><span id="ov-alert-txt"></span><button id="ov-alert-go">Open</button></div>
 
         <div class="ov-grid">
-          <section class="card">
+          <section class="card ov-chart">
             <div class="card-head">
               <h2 id="chart-title">Chart</h2>
               <div class="chart-tools">
@@ -77,88 +70,48 @@
           </section>
 
           <div class="ov-col">
+            <button id="ov-conn" class="conn-line" title="Account → Settings → Connection"><span id="ov-conn-up" class="dot">Upstox …</span><span id="ov-conn-ex" class="dot">Guard server …</span><span class="go">›</span></button>
             <div id="ov-tiles" class="tiles">
               <div class="tile"><span>Real account · today</span><b>–</b><small>&nbsp;</small></div>
-              <div class="tile"><span>Practice Desk · today</span><b>–</b><small>&nbsp;</small></div>
-              <div class="tile"><span>Paper · Trend Rider · month</span><b>–</b><small>&nbsp;</small></div>
-              <div class="tile"><span>Signals · today</span><b>–</b><small>&nbsp;</small></div>
+              <div class="tile"><span>Practice · today</span><b>–</b><small>&nbsp;</small></div>
+              <div class="tile"><span>Trend Rider · month</span><b>–</b><small>&nbsp;</small></div>
             </div>
-            <button id="ov-conn" class="conn-line" title="Open Settings → Broker connection"><span id="ov-conn-up" class="dot">Upstox …</span><span id="ov-conn-ex" class="dot">Guard server …</span><span class="go">Settings ›</span></button>
+            <section class="card ov-sig">
+              <div class="card-head"><h2>Signals today</h2><div class="row tight"><span id="sd-live" class="sub-label"></span><button id="btn-sd-refresh" class="tool" aria-label="Refresh signals">↻</button></div></div>
+              <div id="sd-today"><p class="hint">Loading…</p></div>
+              <div id="sd-why" class="why hidden"></div>
+            </section>
           </div>
         </div>
 
-
-        <section class="card">
-          <div class="card-head">
-            <h2>Key levels</h2>
-            <div class="row tight">
-              <button id="btn-lv-prev" aria-label="Previous levels">‹</button>
-              <input type="date" id="lv-date" />
-              <button id="btn-lv-next" aria-label="Next levels">›</button>
-            </div>
+        <details class="card fold" id="lv-fold">
+          <summary><h2>Key levels</h2><span class="sub-label">ladder · no-trade zone · OI · maths</span></summary>
+          <div class="row tight lv-nav">
+            <button id="btn-lv-prev" aria-label="Previous levels">‹</button>
+            <input type="date" id="lv-date" />
+            <button id="btn-lv-next" aria-label="Next levels">›</button>
           </div>
           <div id="levels"></div>
-        </section>
+        </details>
       </div>
 
-      <!-- ================= SIGNALS ================= -->
-      <div id="tab-signals" class="hidden">
-        <div class="pagehead"><h1>Signals</h1><p>Signal Desk alerts — Nifty 15-min setups with the 09:20 bias, 10:00–13:45. Paper only: the app never places orders.</p></div>
-        <section class="card">
-          <div class="card-head"><h2>Today</h2><div class="row tight"><span id="sd-live" class="sub-label"></span><button id="btn-sd-refresh">Refresh</button></div></div>
-          <div id="sd-today"><p class="hint">Loading…</p></div>
-          <p class="hint">Live status follows the Nifty feed: +30 points before −20 from the signal candle's close, else 15:15. The final result is recorded at 15:33.</p>
-        </section>
-        <section class="card">
-          <div class="card-head"><h2>This month</h2></div>
-          <div id="sd-month" class="kpis"></div>
-          <div id="sd-kinds" class="hint"></div>
-        </section>
-        <section class="card">
-          <div class="card-head"><h2>History</h2><select id="sd-filter" aria-label="Filter by setup"><option value="">All setups</option></select></div>
-          <div id="sd-history"></div>
-        </section>
-        <section class="card">
-          <div class="card-head">
-            <h2>Trend Rider setups</h2>
-            <button id="btn-sig-refresh">Refresh</button>
-          </div>
-          <p class="hint">Paper strategy. PENDING = waiting for the trigger during the next 15-min candle; SKIPPED = a rule blocked it (reason shown).</p>
-          <div id="signals"></div>
-        </section>
-      </div>
-
-      <!-- ================= PERFORMANCE ================= -->
-      <div id="tab-results" class="hidden">
-        <div class="pagehead"><h1>Performance</h1><p>How the Trend Rider paper strategy is doing. Signal Desk results are on the Signals page.</p></div>
-        <section class="card">
-          <div class="card-head">
-            <h2>Trend Rider · paper performance</h2>
-            <button id="btn-res-refresh">Refresh</button>
-          </div>
-          <p class="hint">Paper trades only — no orders are ever placed. Entry and exit use the option's real 1-minute
-            prices from Upstox (so time decay is included), 1 lot each, minus <span id="res-cost">₹60</span> costs per trade.</p>
-          <div id="res-kpis" class="kpis"></div>
-          <div id="res-trades"></div>
-        </section>
-      </div>
-
-      <!-- ================= PRACTICE DESK ================= -->
+      <!-- ================= PRACTICE ================= -->
       <div id="tab-practice" class="hidden">
         <div class="pd-head">
-          <div class="pd-title"><h1>Practice Desk</h1><span class="pill">paper</span></div>
+          <div class="pd-title"><h1>Practice</h1><span class="pill">paper</span></div>
           <div class="pd-stats">
             <div><span>NIFTY</span><b id="pd-spot">–</b></div>
             <div><span>Today</span><b id="pd-today">–</b></div>
             <div><span>Available</span><b id="pd-avail">–</b></div>
           </div>
-          <nav class="pd-tabs" id="pd-tabs" role="tablist" aria-label="Practice Desk">
-            <button data-pt="trade" class="on">Trade</button><button data-pt="pos">Positions<em id="pd-npos" class="hidden"></em></button><button data-pt="orders">Orders</button><button data-pt="hist">History</button><button data-pt="funds">Funds</button>
+          <nav class="seg wide sub-tabs" id="pd-tabs" role="tablist" aria-label="Practice">
+            <button data-pt="trade" class="on">Trade</button><button data-pt="pos">Positions<em id="pd-npos" class="hidden"></em></button><button data-pt="hist">History</button>
           </nav>
         </div>
 
         <!-- Trade -->
         <div id="pt-trade" class="pt">
+          <div id="pd-chips" class="chips"></div>
           <div class="pd-grid">
             <div class="pd-main">
               <section class="card">
@@ -218,174 +171,204 @@
           </div>
         </div>
 
-        <!-- Positions -->
+        <!-- Positions (+ today's orders) -->
         <div id="pt-pos" class="pt hidden">
           <section class="card pos-sum"><div class="row-sb"><span class="hint">Open P&amp;L</span><b id="pos-open" class="big-num">–</b></div>
             <div class="row-sb hint"><span id="pos-use"></span><span id="pos-real"></span></div></section>
           <div id="p-trades"></div>
           <div class="row-end"><button id="p-exit-all" class="danger hidden">Exit all</button></div>
           <p id="p-blocked" class="error hidden"></p>
+          <section class="card">
+            <div class="card-head"><h2>Today's orders</h2><div class="seg" id="ord-filter"><button data-f="all" class="on">All</button><button data-f="in">Entries</button><button data-f="out">Exits</button></div></div>
+            <div id="pd-orders"></div>
+          </section>
         </div>
 
-        <!-- Orders -->
-        <div id="pt-orders" class="pt hidden">
-          <div class="seg wide" id="ord-filter"><button data-f="all" class="on">All</button><button data-f="in">Entries</button><button data-f="out">Exits</button></div>
-          <section class="card"><div id="pd-orders"></div></section>
-        </div>
-
-        <!-- History -->
+        <!-- History (+ funds) -->
         <div id="pt-hist" class="pt hidden">
+          <section class="card"><div class="row-sb"><span class="hint">Paper balance</span><span id="fund-since" class="hint"></span></div><b id="fund-bal" class="big-num">–</b><div id="fund-curve"></div></section>
           <div class="seg wide" id="hist-range"><button data-r="week">Week</button><button data-r="month" class="on">Month</button><button data-r="all">All</button></div>
           <div id="hist-kpis" class="kpis"></div>
           <section class="card"><div id="hist-days"></div></section>
           <section class="card"><h3 class="mini">Your pattern</h3><div id="hist-pattern" class="pattern"></div></section>
-        </div>
-
-        <!-- Funds -->
-        <div id="pt-funds" class="pt hidden">
-          <section class="card"><span class="hint">Paper balance</span><b id="fund-bal" class="big-num">–</b><div id="fund-since" class="hint"></div><div id="fund-curve"></div></section>
-          <div id="p-kpis" class="kpis"></div>
-          <section class="card hint">ⓘ No limits on the Practice Desk: ₹50,000 paper capital, SL and target optional, open trades close at 15:15.
-            Trail SL: at +1×SL the SL moves to entry, at +1.5×SL it locks +0.5×SL, then follows 1×SL below the high.
-            Charges follow Upstox's rates for index options (₹20 per order, STT 0.15% on the sell side, exchange 0.03553%, GST 18%, stamp 0.003% on buy); trades before 2 Dec used a flat ₹60.</section>
+          <details class="card fold"><summary><h2>Funds</h2><span class="sub-label">available · in use · charges</span></summary>
+            <div id="p-kpis" class="kpis"></div>
+            <p class="hint">ⓘ No limits on the Practice Desk: ₹50,000 paper capital, SL and target optional, open trades close at 15:15.
+              Trail SL: at +1×SL the SL moves to entry, at +1.5×SL it locks +0.5×SL, then follows 1×SL below the high.
+              Charges follow Upstox's rates for index options (₹20 per order, STT 0.15% on the sell side, exchange 0.03553%, GST 18%, stamp 0.003% on buy); trades before 2 Dec used a flat ₹60.</p>
+          </details>
         </div>
       </div>
       <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-      <!-- ================= ACCOUNT GUARD ================= -->
-      <div id="tab-guard" class="hidden">
-        <div class="pagehead"><h1>Account Guard</h1><p id="g-rules-text">Rules on your real Upstox trading account — change them in Settings → My rules.</p></div>
-        <div class="cols2">
-        <section class="card">
-          <div class="card-head"><h2>Today's discipline</h2><span id="g-status" class="pill">–</span></div>
-          <p class="hint">Today's real Upstox P&amp;L, trade count and profit floor. When a rule hits, F&amp;O is locked with Upstox's Kill Switch
-            once you have no open F&amp;O position, and unlocks automatically the next trading morning.</p>
-          <div id="g-kpis" class="kpis"></div>
-        </section>
-        <section class="card">
-          <div class="card-head"><h2>Auto-protect · Level 2</h2><button id="x-refresh">Check now</button></div>
-          <p class="hint">Your Oracle server (fixed IP) checks Upstox every 5 seconds. It can only <b>cancel pending F&amp;O orders and
-            exit existing F&amp;O positions</b> — it never opens a trade.</p>
-          <p class="hint">Server pairing is in <a href="#" class="go-settings">Settings → Broker connection</a>.</p>
-          <div id="x-up" class="kpis"></div>
-          <p id="x-msg" class="hint"></p>
-        </section>
+      <!-- ================= ACCOUNT ================= -->
+      <div id="tab-account" class="hidden">
+        <div class="pagehead ac-head">
+          <div><h1>Account</h1><p>Your real Upstox account · journal · reports</p></div>
+          <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
         </div>
-      </div>
+        <nav class="seg wide sub-tabs" id="ac-tabs" role="tablist" aria-label="Account">
+          <button data-at="today" class="on">Today</button><button data-at="journal">Journal</button><button data-at="reports">Reports</button>
+        </nav>
 
-      <!-- ================= SETTINGS ================= -->
-      <div id="tab-settings" class="hidden">
-        <div class="pagehead"><h1>Settings</h1><p>Broker connection, your profile, your rules, Telegram and the app.</p></div>
-        <div class="cols2">
-          <div>
+        <!-- Today: discipline + auto-protect -->
+        <div id="at-today" class="at">
+          <div class="cols2">
             <section class="card">
-              <h2>Broker connection</h2>
-              <h3>Upstox</h3>
-              <div id="upstox-status" class="status">Loading…</div>
-              <div class="row">
-                <button id="btn-upstox-request" class="primary">Send approval to my phone</button>
-                <button id="btn-upstox">Login to Upstox</button>
-              </div>
-              <p id="upstox-request-msg" class="hint"></p>
-              <p class="hint">The Upstox login expires every day at 03:30 IST. At 08:45 on trading days an approval request is sent
-                to your Upstox app and WhatsApp automatically — just tap Approve. The Login button is the backup.</p>
-              <h3>Guard server (Oracle, fixed IP)</h3>
-              <p class="hint">Checks Upstox every 5 seconds and carries out exits. It can only cancel pending F&amp;O orders and exit existing F&amp;O positions — it never opens a trade.</p>
-              <div id="x-exec"></div>
-              <p id="s-exec-msg" class="hint"></p>
+              <div class="card-head"><h2>Today's discipline</h2><span id="g-status" class="pill">–</span></div>
+              <div id="g-kpis" class="kpis"></div>
+              <p class="hint">When a rule hits, F&amp;O is locked with Upstox's Kill Switch once you have no open F&amp;O position, and unlocks automatically the next trading morning.</p>
             </section>
             <section class="card">
-              <h2>Profile</h2>
-              <div id="user-box" class="hint"></div>
-              <h3>Change password</h3>
-              <form id="pw-form" class="pw-form" autocomplete="on">
-                <input type="email" id="pw-user" autocomplete="username" class="hidden" />
-                <label>New password<input type="password" id="pw-new" autocomplete="new-password" minlength="10" required /></label>
-                <label>Repeat it<input type="password" id="pw-new2" autocomplete="new-password" minlength="10" required /></label>
-                <button type="submit" id="btn-pw">Change password</button>
-              </form>
-              <p id="pw-msg" class="hint">At least 10 characters.</p>
-              <h3>Sessions</h3>
-              <div class="row">
-                <button id="btn-signout-others">Sign out other devices</button>
-                <button id="btn-signout">Sign out</button>
-              </div>
-              <p id="sess-msg" class="hint"></p>
+              <div class="card-head"><h2>Auto-protect</h2><button id="x-refresh" class="tool">Check now</button></div>
+              <div id="x-up" class="kpis"></div>
+              <p class="hint">Your Oracle server (fixed IP) checks Upstox every 5 seconds. It can only <b>cancel pending F&amp;O orders and
+                exit existing F&amp;O positions</b> — it never opens a trade. Pairing: <a href="#" class="go-settings" data-sec="conn">Settings → Connection</a>.</p>
+              <p id="x-msg" class="hint"></p>
             </section>
           </div>
-          <div>
+          <section class="card"><p id="g-rules-text" class="hint rules-line">Rules on your real Upstox trading account — change them in Settings → My rules.</p></section>
+        </div>
+
+        <!-- Journal: real account, read-only -->
+        <div id="at-journal" class="at hidden">
+          <div class="seg wide" id="jr-range"><button data-r="month" class="on">This month</button><button data-r="last">Last month</button><button data-r="all">All</button></div>
+          <div id="jr-kpis" class="kpis"></div>
+          <section class="card"><div id="jr-days"><p class="hint">Loading…</p></div></section>
+          <p class="hint">Saved every trading day at 15:40 from Upstox. P&amp;L is gross (before charges). Tap a day for its trades and orders.</p>
+        </div>
+
+        <!-- Reports: Signal Desk + Trend Rider (paper) -->
+        <div id="at-reports" class="at hidden">
+          <div class="seg wide" id="rp-tabs"><button data-rp="sd" class="on">Signal Desk</button><button data-rp="tr">Trend Rider</button></div>
+          <div id="rp-sd">
             <section class="card">
-              <div class="card-head"><h2>My rules</h2><span class="sub-label">real Upstox account</span></div>
-              <p class="hint"><b>Tightening</b> a rule applies at once. <b>Loosening</b> it (or changing capital) waits until the 1st of next month —
-                so rules can't be relaxed in the heat of a losing day. Every change is sent to your Telegram.</p>
-              <div id="rules-box"><p class="hint">Loading…</p></div>
-              <div id="rules-pending"></div>
-              <div class="row"><button id="btn-rules-save" class="primary" disabled>Save changes</button><button id="btn-rules-reset">Undo edits</button></div>
-              <p id="rules-msg" class="hint"></p>
-              <h3>Fixed rules</h3>
-              <div id="rules-fixed" class="hint"></div>
+              <div class="card-head"><h2>This month</h2><span class="sub-label">Nifty 15-min setups · +30 / −20 points</span></div>
+              <div id="sd-month" class="kpis"></div>
+              <div id="sd-kinds" class="hint"></div>
+              <p class="hint">Alerts come from candles closing 10:00–13:45, only with the 09:20 bias. Live status follows the Nifty feed; the final result is recorded at 15:33. Paper only.</p>
             </section>
             <section class="card">
-              <h2>Telegram</h2>
-              <p class="hint">What reaches your phone: discipline alerts (50% / 80% of the cap, stops, locks) · Signal Desk alerts (max 5 a day) ·
-                Trend Rider setups · morning unlock with the day's rules · 15:40 day report · monthly report on the last trading day.</p>
-              <div class="row"><button id="btn-tg-test">Send test message</button></div>
-              <p id="tg-msg" class="hint"></p>
+              <div class="card-head"><h2>History</h2><select id="sd-filter" aria-label="Filter by setup"><option value="">All setups</option></select></div>
+              <div id="sd-history"></div>
             </section>
+          </div>
+          <div id="rp-tr" class="hidden">
             <section class="card">
-              <h2>App</h2>
-              <h3>Theme</h3>
-              <div class="seg" id="theme-seg"><button data-theme="auto">Auto</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div>
-              <p class="hint">Auto follows the iPad's light / dark setting.</p>
-              <h3>About</h3>
-              <p class="hint">Nifty Desk · version <span id="app-ver"></span> · ↻ in the sidebar reloads the newest version.
-                On iPad: Safari → Share → <b>Add to Home Screen</b> opens it full-screen like an app.</p>
+              <div class="card-head"><h2>Trend Rider · paper performance</h2><button id="btn-res-refresh" class="tool">Refresh</button></div>
+              <p class="hint">Paper trades only — no orders are ever placed. Entry and exit use the option's real 1-minute
+                prices from Upstox (so time decay is included), 1 lot each, minus <span id="res-cost">₹60</span> costs per trade.</p>
+              <div id="res-kpis" class="kpis"></div>
+              <div id="res-trades"></div>
             </section>
+            <details class="card fold">
+              <summary><h2>Trend Rider setups</h2><span class="sub-label">pending · triggered · skipped</span></summary>
+              <div class="row-sb"><p class="hint">PENDING = waiting for the trigger during the next 15-min candle; SKIPPED = a rule blocked it (reason shown).</p><button id="btn-sig-refresh" class="tool">Refresh</button></div>
+              <div id="signals"></div>
+            </details>
           </div>
         </div>
-      </div>
 
-      <!-- ================= DATA & LOGS ================= -->
-      <div id="tab-data" class="hidden">
-        <div class="pagehead"><h1>Data &amp; Logs</h1><p>Backup, candle storage, data checks and what the app has been doing.</p></div>
-        <section class="card">
-          <div class="card-head"><h2>Backup</h2><button id="btn-backup" class="primary">Download backup (.zip)</button></div>
-          <p class="hint">Everything that can't be rebuilt, as CSV files (open in Excel or Google Sheets): real-account journal (days + trades),
-            practice trades, Signal Desk alerts and your rules. Candles, levels and OI are not included — they can be fetched again from Upstox.
-            The file only goes to this device; save it to iCloud / Google Drive yourself.</p>
-          <p id="backup-msg" class="hint"></p>
-        </section>
-        <section class="card">
-          <h2>Data sync</h2>
-          <p class="hint">Fetch, store and check index candles (15-min, 1-min, daily) for a date range, and compute
-            each next day's levels. Max 62 days per run. Today is available after 15:31 IST.</p>
-          <div class="row">
-            <label>From <input type="date" id="bf-from" /></label>
-            <label>To <input type="date" id="bf-to" /></label>
-            <button id="btn-backfill">Fetch</button>
-          </div>
-          <div id="bf-result"></div>
-        </section>
-
-        <section class="card">
-          <h2>Session check</h2>
-          <div class="row">
-            <input type="date" id="day" />
-            <button id="btn-day-prev" aria-label="Previous day">‹</button>
-            <button id="btn-day-next" aria-label="Next day">›</button>
-          </div>
-          <div id="day-check"></div>
-          <div id="chart" class="chart-box"></div>
-          <details>
-            <summary>15-min candles</summary>
-            <div class="table-wrap"><table id="tbl-15m"></table></div>
+        <!-- Settings (⚙): one list, each row opens in place -->
+        <div id="at-settings" class="at hidden">
+          <details class="card set" id="set-conn">
+            <summary><b>Connection</b><span>Upstox · Guard server</span></summary>
+            <h3>Upstox</h3>
+            <div id="upstox-status" class="status">Loading…</div>
+            <div class="row">
+              <button id="btn-upstox-request" class="primary">Send approval to my phone</button>
+              <button id="btn-upstox">Login to Upstox</button>
+            </div>
+            <p id="upstox-request-msg" class="hint"></p>
+            <p class="hint">The Upstox login expires every day at 03:30 IST. At 08:45 on trading days an approval request is sent
+              to your Upstox app and WhatsApp automatically — just tap Approve. The Login button is the backup.</p>
+            <h3>Guard server (Oracle, fixed IP)</h3>
+            <p class="hint">Checks Upstox every 5 seconds and carries out exits. It can only cancel pending F&amp;O orders and exit existing F&amp;O positions — it never opens a trade.</p>
+            <div id="x-exec"></div>
+            <p id="s-exec-msg" class="hint"></p>
           </details>
-        </section>
-
-        <section class="card">
-          <h2>Activity log</h2>
-          <ul id="logs" class="logs"></ul>
-        </section>
+          <details class="card set" id="set-rules">
+            <summary><b>My rules</b><span>loss cap · trades · profit floor · month</span></summary>
+            <p class="hint"><b>Tightening</b> a rule applies at once. <b>Loosening</b> it (or changing capital) waits until the 1st of next month —
+              so rules can't be relaxed in the heat of a losing day. Every change is sent to your Telegram.</p>
+            <div id="rules-box"><p class="hint">Loading…</p></div>
+            <div id="rules-pending"></div>
+            <div class="row"><button id="btn-rules-save" class="primary" disabled>Save changes</button><button id="btn-rules-reset">Undo edits</button></div>
+            <p id="rules-msg" class="hint"></p>
+            <h3>Fixed rules</h3>
+            <div id="rules-fixed" class="hint"></div>
+          </details>
+          <details class="card set" id="set-tg">
+            <summary><b>Telegram</b><span>what reaches your phone</span></summary>
+            <p class="hint">Discipline alerts (50% / 80% of the cap, stops, locks) · Signal Desk alerts (max 5 a day) ·
+              Trend Rider setups · morning unlock with the day's rules · 15:40 day report · monthly report on the last trading day.</p>
+            <div class="row"><button id="btn-tg-test">Send test message</button></div>
+            <p id="tg-msg" class="hint"></p>
+          </details>
+          <details class="card set" id="set-profile">
+            <summary><b>Profile</b><span>password · sessions · sign out</span></summary>
+            <div id="user-box" class="hint"></div>
+            <h3>Change password</h3>
+            <form id="pw-form" class="pw-form" autocomplete="on">
+              <input type="email" id="pw-user" autocomplete="username" class="hidden" />
+              <label>New password<input type="password" id="pw-new" autocomplete="new-password" minlength="10" required /></label>
+              <label>Repeat it<input type="password" id="pw-new2" autocomplete="new-password" minlength="10" required /></label>
+              <button type="submit" id="btn-pw">Change password</button>
+            </form>
+            <p id="pw-msg" class="hint">At least 10 characters.</p>
+            <h3>Sessions</h3>
+            <div class="row">
+              <button id="btn-signout-others">Sign out other devices</button>
+              <button id="btn-signout">Sign out</button>
+            </div>
+            <p id="sess-msg" class="hint"></p>
+          </details>
+          <details class="card set" id="set-app">
+            <summary><b>App</b><span>theme · reload · about</span></summary>
+            <h3>Theme</h3>
+            <div class="seg" id="theme-seg"><button data-theme="auto">Auto</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div>
+            <p class="hint">Auto follows the device's light / dark setting.</p>
+            <h3>Reload</h3>
+            <button id="btn-reload2">Reload newest version</button>
+            <h3>About</h3>
+            <p class="hint">Nifty Desk · version <span id="app-ver"></span>.
+              On iPad / iPhone: Safari → Share → <b>Add to Home Screen</b> opens it full-screen like an app.</p>
+          </details>
+          <details class="card set" id="set-backup">
+            <summary><b>Backup</b><span>download .zip</span></summary>
+            <p class="hint">Everything that can't be rebuilt, as CSV files (open in Excel or Google Sheets): real-account journal (days + trades),
+              practice trades, Signal Desk alerts and your rules. Candles, levels and OI are not included — they can be fetched again from Upstox.
+              The file only goes to this device; save it to iCloud / Google Drive yourself.</p>
+            <button id="btn-backup" class="primary">Download backup (.zip)</button>
+            <p id="backup-msg" class="hint"></p>
+          </details>
+          <details class="card set" id="set-adv">
+            <summary><b>Advanced</b><span>data sync · session check · activity log</span></summary>
+            <h3>Data sync</h3>
+            <p class="hint">Fetch, store and check index candles (15-min, 1-min, daily) for a date range, and compute
+              each next day's levels. Max 62 days per run. Today is available after 15:31 IST.</p>
+            <div class="row">
+              <label>From <input type="date" id="bf-from" /></label>
+              <label>To <input type="date" id="bf-to" /></label>
+              <button id="btn-backfill">Fetch</button>
+            </div>
+            <div id="bf-result"></div>
+            <h3>Session check</h3>
+            <div class="row">
+              <input type="date" id="day" />
+              <button id="btn-day-prev" aria-label="Previous day">‹</button>
+              <button id="btn-day-next" aria-label="Next day">›</button>
+            </div>
+            <div id="day-check"></div>
+            <div id="chart" class="chart-box"></div>
+            <details>
+              <summary>15-min candles</summary>
+              <div class="table-wrap"><table id="tbl-15m"></table></div>
+            </details>
+            <h3>Activity log</h3>
+            <ul id="logs" class="logs"></ul>
+          </details>
+        </div>
       </div>
     </main>
   </div>
@@ -394,7 +377,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js?v=20261205a"></script>
-  <script type="module" src="app.js?v=20261205a"></script>
+  <script src="config.js?v=20261206a"></script>
+  <script type="module" src="app.js?v=20261206a"></script>
 </body>
 </html>

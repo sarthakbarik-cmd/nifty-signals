@@ -1,6 +1,6 @@
 // Dashboard: Today (levels, Phase 2) and Data (candles, Phase 1) — Supabase edition.
 // Reads tables through owner-only RLS and calls the `api` Edge Function. No order actions anywhere.
-import { LiveChart, LiveFeed } from "./live.js?v=20261205a"; // ?v= : bump with index.html so files always match
+import { LiveChart, LiveFeed } from "./live.js?v=20261206a"; // ?v= : bump with index.html so files always match
 const { supabaseUrl, supabaseKey } = window.NIFTY_CONFIG;
 const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
 
@@ -49,27 +49,54 @@ const shiftDate = (iso, days) => {
 const fmtTime = (ts) => new Date(ts).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 const fmtDay = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 
-// ---------- tabs
-document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
-function showTab(name) {
-  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
-  $("tab-today").classList.toggle("hidden", name !== "today");
-  $("tab-data").classList.toggle("hidden", name !== "data");
-  $("tab-signals").classList.toggle("hidden", name !== "signals");
-  $("tab-results").classList.toggle("hidden", name !== "results");
-  $("tab-practice").classList.toggle("hidden", name !== "practice");
-  $("tab-guard").classList.toggle("hidden", name !== "guard");
-  $("tab-settings").classList.toggle("hidden", name !== "settings");
-  $("btn-settings").setAttribute("aria-selected", String(name === "settings"));
-  if (name === "settings") settingsOpen();
+// ---------- tabs (owner, 6 Dec 2026): Overview · Practice · Account (Today · Journal · Reports · ⚙ Settings). Layout only.
+// Old page names still work: guard → Account Today, signals / results → Account Reports, settings / data → Account Settings.
+document.querySelectorAll("#nav button[data-tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+const OLD_TABS = { guard: ["account", "today"], signals: ["account", "reports", "sd"], results: ["account", "reports", "tr"], settings: ["account", "settings"], data: ["account", "settings"] };
+let curTab = "today", acCur = "today";
+function showTab(name, sub = null, part = null) {
+  if (OLD_TABS[name]) [name, sub, part] = OLD_TABS[name];
+  curTab = name;
+  document.querySelectorAll("#nav button[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+  for (const t of ["today", "practice", "account"]) $(`tab-${t}`).classList.toggle("hidden", t !== name);
   window.scrollTo({ top: 0 });
   if (name === "practice") practiceOpen(); else practiceStop();
-  if (name === "guard") guardOpen();
   if (name === "today") loadOverview();
-  if (name === "data") { loadDay($("day").value); loadLogs(); }
-  if (name === "signals") { sdOpen(); loadSignals(); } else sdStop();
-  if (name === "results") loadResults();
+  if (name === "account") acTab(sub ?? acCur, part);
+  const sdOn = name === "today" || (name === "account" && acCur === "reports");
+  if (sdOn) sdOpen(); else sdStop();
 }
+function acTab(name, part = null) {
+  acCur = name;
+  document.querySelectorAll("#ac-tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.at === name); b.setAttribute("aria-selected", String(b.dataset.at === name)); });
+  for (const t of ["today", "journal", "reports", "settings"]) $(`at-${t}`).classList.toggle("hidden", t !== name);
+  $("btn-settings").setAttribute("aria-pressed", String(name === "settings"));
+  $("btn-settings").classList.toggle("on", name === "settings");
+  if (name === "today") guardOpen();
+  if (name === "journal") loadJournal();
+  if (name === "reports") { rpTab(part ?? RP.cur); if (curTab === "account") sdOpen(); }
+  else if (curTab === "account") sdStop();
+  if (name === "settings") settingsOpen();
+}
+document.querySelectorAll("#ac-tabs button").forEach((b) => (b.onclick = () => acTab(b.dataset.at)));
+const RP = { cur: "sd" };
+function rpTab(name) {
+  RP.cur = name;
+  document.querySelectorAll("#rp-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.rp === name));
+  $("rp-sd").classList.toggle("hidden", name !== "sd"); $("rp-tr").classList.toggle("hidden", name !== "tr");
+  if (name === "tr") { loadResults(); loadSignals(); }
+}
+document.querySelectorAll("#rp-tabs button").forEach((b) => (b.onclick = () => rpTab(b.dataset.rp)));
+/** Account → ⚙ Settings with one section opened (conn · rules · tg · profile · app · backup · adv). */
+function openSettings(sec) {
+  showTab("account", "settings");
+  const d = sec && $(`set-${sec}`);
+  if (d) { d.open = true; setTimeout(() => d.scrollIntoView({ behavior: "smooth", block: "start" }), 60); }
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.(".go-settings");
+  if (a) { e.preventDefault(); openSettings(a.dataset.sec ?? "rules"); }
+});
 
 // ---------- auth (email + password; owner account only)
 $("signin-form").onsubmit = async (e) => {
@@ -104,6 +131,7 @@ async function onUser(user) {
     }
     await Promise.all([loadUpstoxStatus(), loadLevels()]);
     loadOverview();
+    if (curTab === "today") sdOpen();
   } catch (e) {
     console.error(e);
     $("levels").innerHTML = `<p class="error">${esc(e.message)}</p>`;
@@ -122,6 +150,9 @@ async function loadUpstoxStatus() {
   side.textContent = ok ? "Upstox connected" : "Upstox not logged in";
   $("ov-conn-up").className = `dot ${ok ? "ok" : "err"}`;
   $("ov-conn-up").textContent = ok ? "Upstox connected" : "Upstox not logged in";
+  const wk = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
+  OVA.up = !ok && !["Sat", "Sun"].includes(wk) && istHm() >= "08:30" && istHm() <= "15:30" ? "Upstox login needed for today — tap Connect, then Approve on your phone." : null;
+  ovAlert();
   if (ok) {
     el.className = "status ok";
     el.textContent = `Logged in${s.user_name ? " as " + s.user_name : ""} · valid until ${fmtTime(exp)} IST`;
@@ -394,7 +425,7 @@ window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (!OV.chart && lastLevelChart && !$("tab-today").classList.contains("hidden")) drawLevelChart(lastLevelChart.candles, lastLevelChart.lv);
-    if (!$("tab-data").classList.contains("hidden")) loadDay($("day").value);
+    if (advOpen()) loadDay($("day").value);
   }, 150);
 });
 
@@ -528,6 +559,9 @@ $("btn-backfill").onclick = async (ev) => {
   }
 };
 
+// Settings → Advanced: the session check and log load when the section is opened
+const advOpen = () => curTab === "account" && acCur === "settings" && $("set-adv").open;
+$("set-adv").addEventListener("toggle", () => { if (advOpen()) { loadDay($("day").value); loadLogs(); } });
 $("day").value = shiftDate(istToday(), -1);
 $("day").onchange = () => loadDay($("day").value);
 $("btn-day-prev").onclick = () => setDay(shiftDate($("day").value, -1));
@@ -641,7 +675,7 @@ function sdCard(a) {
 }
 function sdPaint() {
   $("sd-today").innerHTML = SD.today.length ? `<div class="sd-cards">${SD.today.slice().reverse().map(sdCard).join("")}</div>`
-    : `<p class="hint">No alert yet today. The desk checks after every 15-min candle; alerts come from candles closing 10:00–13:45, only with the 09:20 bias.</p>`;
+    : `<p class="hint">${marketOpen() ? "No alert yet today. The desk checks after every 15-min candle; alerts come from candles closing 10:00–13:45, only with the 09:20 bias." : "No alert today — market closed."}</p>`;
   document.querySelectorAll(".sd-practise").forEach((b) => (b.onclick = () => practiseAlert(SD.today.find((a) => a.id === +b.dataset.id))));
   $("sd-live").textContent = SD.today.some((a) => sdTrack(a).status === "RUNNING") ? `live · ${istHm()}` : "";
 }
@@ -1100,15 +1134,18 @@ $("p-buy").onclick = async () => {
   finally { renderTicket(); }
 };
 // ---------- Practice Desk sub-tabs: Trade · Positions · Orders · History · Funds (owner, 2 Dec 2026)
-const PT = { tab: store.get("pd-tab", "trade"), ordF: "all", range: "month" };
+// (6 Dec 2026) three sub-tabs: today's orders sit under Positions, funds under History
+const PT_OLD = { orders: "pos", funds: "hist" };
+const PT = { tab: PT_OLD[store.get("pd-tab", "trade")] ?? store.get("pd-tab", "trade"), ordF: "all", range: "month" };
 function pdTab(name, load = true) {
+  name = PT_OLD[name] ?? name;
+  if (!["trade", "pos", "hist"].includes(name)) name = "trade";
   PT.tab = name; store.set("pd-tab", name);
   document.querySelectorAll("#pd-tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.pt === name); b.setAttribute("aria-selected", String(b.dataset.pt === name)); });
-  for (const t of ["trade", "pos", "orders", "hist", "funds"]) $(`pt-${t}`).classList.toggle("hidden", t !== name);
+  for (const t of ["trade", "pos", "hist"]) $(`pt-${t}`).classList.toggle("hidden", t !== name);
   if (name !== "trade") sheet(false);
   if (!load) return;
-  if (name === "hist") loadHistory();
-  if (name === "funds") loadFunds();
+  if (name === "hist") { loadHistory(); loadFunds(); }
   if (name === "trade" && PC.chart) setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
 }
 document.querySelectorAll("#pd-tabs button").forEach((b) => (b.onclick = () => pdTab(b.dataset.pt)));
@@ -1271,7 +1308,8 @@ function renderPracticeState(st) {
   $("p-blocked").classList.toggle("hidden", !st.blocked);
   $("p-blocked").textContent = st.blocked ? `🔒 ${st.blocked}` : "";
   pcTrades(); renderPositions(); renderOrders(); pdLive(); renderTicket();
-  if (!$("pt-funds").classList.contains("hidden")) loadFunds();
+  if (P.closed) $("pd-chips").innerHTML = ""; else pdChips();
+  if (!$("pt-hist").classList.contains("hidden")) loadFunds();
   const kpi = (l, v, c = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b></div>`;
   const g = st.guard ?? {}, day = g.day && g.day.date === st.date ? g.day : null, lim = { ...GUARD_DEFAULTS, ...(g.limits ?? {}) };
   const locked = Boolean(g.lock) || day?.locked_by_app;
@@ -1279,8 +1317,7 @@ function renderPracticeState(st) {
   $("g-rules-text").innerHTML = `Rules on your real Upstox account: −${R(lim.loss_limit)} daily loss cap · −${R(lim.trade_stop)} per-trade stop · max ${lim.max_trades} trades a day ·
     from +${R(lim.target)} the day keeps ${Math.round(lim.floor_pct * 100)}% of its best P&amp;L (no profit cap) · after a good day the cap tightens to ${Math.round((lim.good_pct ?? 0.5) * 100)}% of that profit ·
     month locks at +${R(lim.month_target ?? 15000)}${lim.mfloor_start ? `, and once the month has closed a day at +${R(lim.mfloor_start)} it keeps at least ${R(lim.mfloor_min)} or ${Math.round((lim.mfloor_pct ?? 0.7) * 100)}% of its best close` : ""}.
-    <a href="#" class="go-settings">Change in Settings</a>`;
-  document.querySelectorAll(".go-settings").forEach((a) => (a.onclick = (e) => { e.preventDefault(); showTab("settings"); }));
+    <a href="#" class="go-settings" data-sec="rules">Change in Settings</a>`;
   $("g-status").className = `pill ${locked ? "err" : "ok"}`;
   $("g-status").textContent = locked ? "🔒 F&O locked" : "🟢 watching";
   $("g-kpis").innerHTML = [
@@ -1336,11 +1373,11 @@ async function guardOpen() {
 }
 async function loadOverview() {
   const tile = (label, value, sub, cls = "", go = "") => `<div class="tile"${go ? ` data-go="${go}" role="button" tabindex="0"` : ""}><span>${label}</span><b class="${cls}">${value}</b><small>${sub}</small></div>`;
-  const LABELS = ["Real account · today", "Practice Desk · today", "Paper · Trend Rider · month", "Signals · today"];
+  const LABELS = ["Real account · today", "Practice · today", "Trend Rider · month"];
   const now = new Date(), wk = now.toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
   $("ov-sub").textContent = `${now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" })} · ${
     !["Sat", "Sun"].includes(wk) && istHm() >= "09:15" && istHm() <= "15:30" ? "Market open" : "Market closed"} · updated ${istHm()}`;
-  const tiles = ["–", "–", "–", "–"].map(() => null);
+  const tiles = [null, null, null];
   const today = istToday(), m0 = today.slice(0, 8) + "01";
   try { // 3. paper: Trend Rider this month
     const st = (await config("settings")) ?? {}, from = [m0, String(st.paper_start ?? m0)].sort().pop();
@@ -1350,14 +1387,7 @@ async function loadOverview() {
     tiles[2] = tile(LABELS[2], rupee(tot), `${trades.length} trade${trades.length === 1 ? "" : "s"}${trades.length ? ` · ${Math.round((wins / trades.length) * 100)}% won` : ""} · today ${todays.length ? `${todays.length} setup${todays.length === 1 ? "" : "s"}` : "no setup"}`,
       tot >= 0 ? "up" : "down", "results");
   } catch (e) { console.error(e); }
-  try { // 4. Signal Desk
-    const all = await rows(sb.from("signal_alerts").select("*").gte("date", m0).order("date").order("time"));
-    const td = all.filter((a) => a.date === today), done = all.filter((a) => SD_DONE.includes(a.status)), hit = done.filter((a) => a.status === "HIT").length;
-    const last = td[td.length - 1], lr = last ? sdTrack(last) : null;
-    tiles[3] = tile(LABELS[3], `${td.length} alert${td.length === 1 ? "" : "s"}`,
-      `${last ? `${esc(sdLabel(last))} ${last.time} · ${lr.pts == null ? lr.status.toLowerCase() : lr.status === "RUNNING" ? `running ${sdPts(lr.pts)}` : `${lr.status} ${sdPts(lr.pts)}`} · ` : ""}month ${done.length ? `${Math.round((hit / done.length) * 100)}% hit of ${done.length}` : "no results yet"}`,
-      "", "signals");
-  } catch (e) { console.error(e); }
+  sdWhy(); // Signal Desk: today's alerts are in the "Signals today" card; the "why no signal" note under it
   let gs = null;
   try { gs = await trader("state"); } catch (e) { console.error(e); }
   if (gs) {
@@ -1372,12 +1402,40 @@ async function loadOverview() {
     const ago = ex?.last_seen ? Math.round((Date.now() - Date.parse(ex.last_seen)) / 1000) : null;
     $("ov-conn-ex").className = `dot ${!ex ? "err" : ago != null && ago < 120 ? "ok" : ""}`;
     $("ov-conn-ex").textContent = !ex ? "Guard server not paired" : ago != null && ago < 120 ? "Guard server online" : marketOpen() ? "Guard server offline" : "Guard server idle (market closed)";
+    OVA.guard = !ex ? "Guard server is not paired — auto-protect is off." : marketOpen() && !(ago != null && ago < 120) ? "Guard server is offline — auto-protect isn't checking." : null;
+    OVA.lock = lockedNow ? "🔒 F&O is locked for today — a rule was hit. It unlocks next trading morning." : null;
   }
+  ovAlert();
   $("ov-tiles").innerHTML = tiles.map((t, i) => t ?? tile(LABELS[i], "–", "&nbsp;")).join("");
   document.querySelectorAll("#ov-tiles .tile[data-go]").forEach((el) => {
     el.onclick = () => showTab(el.dataset.go);
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showTab(el.dataset.go); } };
   });
+}
+// Overview banner: only when something needs you (Upstox login, guard server, F&O lock). Display only.
+const OVA = { up: null, guard: null, lock: null };
+function ovAlert() {
+  const msg = OVA.up ?? OVA.guard ?? OVA.lock;
+  $("ov-alert").classList.toggle("hidden", !msg);
+  $("ov-alert").classList.toggle("info", !OVA.up && !OVA.guard && Boolean(OVA.lock));
+  $("ov-alert-txt").textContent = msg ?? "";
+  $("ov-alert-go").textContent = OVA.up ? "Connect" : OVA.guard ? "Open" : "Details";
+  $("ov-alert-go").onclick = () => (OVA.up || OVA.guard ? openSettings("conn") : showTab("account", "today"));
+}
+/** Signal Desk "why no signal" (saved at 15:33 by sigdesk): shown under the Signals card once the market is closed, when that day had no alert. */
+async function sdWhy() {
+  const box = $("sd-why");
+  try {
+    const n = await config("sigdesk_day");
+    if (!n?.date || marketOpen()) { box.classList.add("hidden"); return; }
+    const alerts = (await rows(sb.from("signal_alerts").select("id").eq("date", n.date))).length;
+    const bias = n.morning === "UP" ? "↑" : n.morning === "DOWN" ? "↓" : "none";
+    const bl = n.blocked ?? [];
+    box.innerHTML = `<b>${esc(n.date === istToday() ? "Today" : fmtDay(n.date))}</b> · 09:20 bias ${bias} · ${bl.length
+      ? `${bl.length} setup${bl.length === 1 ? "" : "s"} blocked: ${bl.map((b) => `${esc(b.kind)} ${b.dir === "LONG" ? "↑" : "↓"} ${esc(b.time)} (${esc(b.why)})`).join("; ")}`
+      : alerts ? `${alerts} alert${alerts === 1 ? "" : "s"}` : "no setup formed"}`;
+    box.classList.remove("hidden");
+  } catch (e) { console.warn(e); box.classList.add("hidden"); }
 }
 
 if (new URLSearchParams(location.search).get("upstox") === "ok") {
@@ -1387,9 +1445,66 @@ if (new URLSearchParams(location.search).get("upstox") === "ok") {
 // =====================================================================
 // SETTINGS (owner, 2 Dec 2026): broker connection, profile, my rules (tighten now / loosen next month), Telegram, theme
 // =====================================================================
-$("btn-settings").onclick = () => showTab("settings");
-$("ov-conn").onclick = () => showTab("settings");
-document.querySelectorAll(".go-settings").forEach((a) => (a.onclick = (e) => { e.preventDefault(); showTab("settings"); }));
+$("btn-settings").onclick = () => acTab(acCur === "settings" ? "today" : "settings");
+$("ov-conn").onclick = () => openSettings("conn");
+
+// =====================================================================
+// ACCOUNT → JOURNAL (owner, 6 Dec 2026): the real account's saved days, trades and orders. Read-only display.
+// =====================================================================
+const JR = { range: "month" };
+const LOCK_TXT = { TARGET: "🎯 target", LOSS: "🛑 loss cap", FLOOR: "🔐 profit floor", MAX_TRADES: "🔢 trade limit", MONTH_TARGET: "🎯 month target", GIVEBACK: "↩ giveback" };
+document.querySelectorAll("#jr-range button").forEach((b) => (b.onclick = () => { JR.range = b.dataset.r; document.querySelectorAll("#jr-range button").forEach((x) => x.classList.toggle("on", x === b)); loadJournal(); }));
+const hm = (s) => (s ? String(s).slice(11, 16) : "");
+async function loadJournal() {
+  const today = istToday(), m0 = today.slice(0, 8) + "01", lm0 = shiftDate(m0, -1).slice(0, 8) + "01";
+  const [from, to] = JR.range === "month" ? [m0, today] : JR.range === "last" ? [lm0, shiftDate(m0, -1)] : ["2000-01-01", today];
+  let days, trades, orders;
+  try {
+    [days, trades, orders] = await Promise.all([
+      rows(sb.from("real_days").select("*").gte("date", from).lte("date", to).order("date", { ascending: false })),
+      rows(sb.from("real_trades").select("*").gte("date", from).lte("date", to).order("date").order("seq")),
+      rows(sb.from("real_orders").select("date,order_id,placed_at,symbol,txn,order_type,qty,filled_qty,price,trigger_price,avg_price,status,history").gte("date", from).lte("date", to).order("placed_at")),
+    ]);
+  } catch (e) { $("jr-days").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+  const by = (l) => { const m = new Map(); for (const x of l) m.set(x.date, [...(m.get(x.date) ?? []), x]); return m; };
+  const tByDay = by(trades), oByDay = by(orders);
+  const tot = days.reduce((a, d) => a + (d.pnl ?? 0), 0), green = days.filter((d) => (d.pnl ?? 0) > 0).length;
+  const closed = trades.filter((t) => t.pnl != null), won = closed.filter((t) => t.pnl > 0);
+  const kpi = (l, v, c = "", sub = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  $("jr-kpis").innerHTML = [kpi("P&amp;L (gross)", days.length ? rs(tot) : "–", tot >= 0 ? "up" : "down", `${days.length} day${days.length === 1 ? "" : "s"}`),
+    kpi("Green days", days.length ? `${green} / ${days.length}` : "–"),
+    kpi("Trades won", closed.length ? `${Math.round((won.length / closed.length) * 100)}%` : "–", "", `${won.length} of ${closed.length}`),
+    kpi("Locked days", `${days.filter((d) => d.lock_reason).length}`)].join("");
+  const maxAbs = Math.max(1, ...days.map((d) => Math.abs(d.pnl ?? 0)));
+  const nm = (s) => esc(String(s ?? "").replace(/^(NIFTY|BANKNIFTY|SENSEX|FINNIFTY)\d{2}[A-Z0-9]{3}(\d+)(CE|PE)$/, "$1 $2 $3"));
+  $("jr-days").innerHTML = days.length ? days.map((d) => {
+    const tl = tByDay.get(d.date) ?? [], ol = oByDay.get(d.date) ?? [], w = tl.filter((t) => (t.pnl ?? 0) > 0).length, p = d.pnl ?? 0;
+    return `<button class="day-row" data-jd="${d.date}"><b>${esc(fmtDay(d.date))}</b><b class="${p >= 0 ? "up" : "down"}">${rs(p)}</b>
+      <span class="hint">${d.trades == null && !tl.length ? "trades not counted" : `${d.trades ?? tl.length} trade${(d.trades ?? tl.length) === 1 ? "" : "s"}`}${tl.length ? ` · ${w} won / ${tl.length - w} lost` : ""}${d.peak != null ? ` · best ${rs(d.peak)}` : ""}${d.lock_reason ? ` · ${LOCK_TXT[d.lock_reason] ?? esc(d.lock_reason)}` : ""}</span><span class="hint">›</span>
+      <span class="bar" style="width:${Math.round((Math.abs(p) / maxAbs) * 100)}%;background:color-mix(in srgb, var(${p >= 0 ? "--up" : "--down"}) 35%, transparent)"></span></button>
+      <div class="day-detail hidden" id="jd-${d.date}">
+        ${tl.map((t) => { const held = t.entry_at && t.exit_at ? Math.max(0, Math.round((Date.parse(t.exit_at.replace(" ", "T")) - Date.parse(t.entry_at.replace(" ", "T"))) / 60000)) : null;
+          return `<div class="ord"><span class="tm">${hm(t.entry_at)}</span><div><div class="t">${nm(t.symbol)} · ${t.qty ?? ""} qty</div>
+          <div class="m">${num(t.entry_price)} → ${t.exit_price != null ? num(t.exit_price) : "open"}${t.exit_at ? ` · out ${hm(t.exit_at)}` : ""}${held != null ? ` · ${held} min` : ""}</div></div>
+          <div class="r"><b class="${(t.pnl ?? 0) >= 0 ? "up" : "down"}">${t.pnl != null ? rs(t.pnl) : "–"}</b></div></div>`; }).join("") || `<p class="hint">No trade details saved for this day.</p>`}
+        ${ol.length ? `<details class="breakdown"><summary>Orders (${ol.length})${ol.some((o) => o.history?.length) ? " · stop-loss changes" : ""}</summary>
+          ${ol.map((o) => `<div class="ord"><span class="tm">${hm(o.placed_at)}</span><div><div class="t">${esc(o.txn ?? "")} ${nm(o.symbol)} · ${o.qty ?? ""}</div>
+            <div class="m">${esc(o.order_type ?? "")}${o.trigger_price ? ` · trigger ${num(o.trigger_price)}` : ""}${o.avg_price ? ` · filled @ ${num(o.avg_price)}` : o.price ? ` @ ${num(o.price)}` : ""}${o.history?.length > 1 ? ` · modified ${o.history.length - 1}×` : ""}</div></div>
+            <div class="r"><span class="pill ${/complete/i.test(o.status ?? "") ? "ok" : /reject|cancel/i.test(o.status ?? "") ? "" : "warn"}">${esc(o.status ?? "")}</span></div></div>`).join("")}</details>` : ""}
+      </div>`; }).join("") : `<p class="hint">No saved trading days in this period. The journal is saved at 15:40 on trading days.</p>`;
+  document.querySelectorAll("#jr-days .day-row").forEach((b) => (b.onclick = () => $(`jd-${b.dataset.jd}`).classList.toggle("hidden")));
+}
+
+// Practice → Trade: today's Signal Desk alerts as chips above the chart (tap a running one = "Practise this")
+function pdChips() {
+  const box = $("pd-chips"), list = P.sig ?? [];
+  box.innerHTML = list.length ? list.slice().reverse().map((a) => { const r = sdTrack(a), run = r.status === "RUNNING" && a.option_key;
+    return `<button class="chip ${a.dir === "LONG" ? "long" : "short"}" data-id="${a.id}" ${run ? "" : "disabled"} title="${run ? "Practise this alert" : esc(r.status)}">
+      <b>${esc(a.kind)} ${sdArrow(a.dir)}</b><span>${esc(a.time)}${a.strike ? ` · ${num(a.strike, 0)} ${esc(a.option_type)}` : ""}</span>
+      <em class="${r.pts > 0 ? "up" : r.pts < 0 ? "down" : ""}">${r.status === "RUNNING" ? (r.pts != null ? sdPts(r.pts) : "running") : esc(r.status)}${r.pts != null && r.status !== "RUNNING" ? ` ${sdPts(r.pts)}` : ""}</em></button>`; }).join("") : "";
+  box.querySelectorAll(".chip:not([disabled])").forEach((b) => (b.onclick = () => practiseAlert(list.find((a) => a.id === +b.dataset.id))));
+}
+
 const ST = { rules: null, edits: {} };
 async function settingsOpen() {
   loadUpstoxStatus().catch(console.warn);
@@ -1536,8 +1651,8 @@ $("btn-backup").onclick = async () => {
 };
 
 // Reload button (sidebar): fetch the newest app files and restart — the home-screen app has no browser reload.
-$("btn-reload").onclick = async () => {
-  $("btn-reload").classList.add("spin"); $("btn-reload").disabled = true;
+$("btn-reload").onclick = $("btn-reload2").onclick = async () => {
+  $("btn-reload").classList.add("spin"); $("btn-reload").disabled = true; $("btn-reload2").disabled = true;
   try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch { /* reload anyway */ }
   location.reload();
 };
