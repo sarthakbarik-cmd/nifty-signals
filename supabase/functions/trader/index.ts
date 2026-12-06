@@ -233,7 +233,14 @@ async function journal(force = false) {
   }
   let orders = 0;
   try { orders = await saveOrders(date); } catch (e) { await log("warn", `order book not saved: ${(e as Error).message}`); }
-  await log("info", `journal ${date}: ${pnl >= 0 ? "+" : ""}${pnl}, ${trades.length} trades, ${orders} orders`, { row, trades: trades.length, orders });
+  // coach (owner 6 Dec 2026): 1-min candles of every F&O instrument traded today, for max profit shown / max loss suffered
+  const traded = new Map<string, string | null>();
+  for (const t of trades) traded.set(t.instrument_token, t.symbol);
+  for (const p of positions) if (isFo(String(p.instrument_token)) && (Number(p.day_buy_quantity) || Number(p.day_sell_quantity) || Number(p.quantity)))
+    if (!traded.has(String(p.instrument_token))) traded.set(String(p.instrument_token), p.trading_symbol ?? p.tradingsymbol ?? null);
+  let candles = 0;
+  try { candles = await saveTradeCandles(date, traded); } catch (e) { await log("warn", `trade candles not saved: ${(e as Error).message}`); }
+  await log("info", `journal ${date}: ${pnl >= 0 ? "+" : ""}${pnl}, ${trades.length} trades, ${orders} orders, ${candles} candle sets`, { row, trades: trades.length, orders, candles });
   let report: string | null = null;
   try { report = await sendReport(date); } catch (e) { await log("error", `day report failed: ${(e as Error).message}`); }
   // last trading day of the month: the monthly report (with the 50% invest reminder)
@@ -242,6 +249,23 @@ async function journal(force = false) {
     try { month = await sendMonthReport(date.slice(0, 7)); } catch (e) { await log("error", `month report failed: ${(e as Error).message}`); }
   }
   return { date, row, trades: trades.length, report_sent: Boolean(report), month_report_sent: Boolean(month) };
+}
+
+/** Coach data: the whole session's 1-min candles of each traded instrument (read-only market data). */
+async function saveTradeCandles(date: string, traded: Map<string, string | null>): Promise<number> {
+  let n = 0;
+  for (const [key, symbol] of traded) {
+    try {
+      const raw = ((await up(`/v3/historical-candle/intraday/${enc(key)}/minutes/1`)).data?.candles ?? []) as any[][];
+      const candles = raw.map((x) => ({ t: String(x[0]), o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +(x[5] ?? 0), oi: +(x[6] ?? 0) }))
+        .filter((c) => ist(new Date(c.t)).date === date).sort((a, b) => a.t.localeCompare(b.t));
+      if (!candles.length) continue;
+      const r = await db.from("trade_candles").upsert({ date, instrument_token: key, symbol, count: candles.length, candles, fetched_at: new Date().toISOString() });
+      if (r.error) throw new Error(r.error.message);
+      n++;
+    } catch (e) { await log("warn", `candles for ${symbol ?? key}: ${(e as Error).message}`); }
+  }
+  return n;
 }
 
 /** Coach data: today's Upstox order book (READ-ONLY GETs), with the full history of stop-loss orders. */
