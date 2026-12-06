@@ -77,3 +77,12 @@ Deno.test("signal desk line: today's alerts with results and the month's record"
     "Signal Desk: today PDH breakout ↑ 10:15 HIT +30 pts (option +₹1,240); Tweezer bottom ↑ 12:30 MISS -20 pts (option −₹760) · practice · month 3 alerts, 67% hit, +40 pts, option +₹1,720");
   eq(signalLine([], []), "Signal Desk: no alert today · month 0 alerts");
 });
+
+Deno.test("signal desk line: why no signal", async () => {
+  const { signalLine } = await import("../functions/_shared/report.ts");
+  eq(signalLine([], [], { morning: null, blocked: [{ time: "12:15", kind: "Bullish engulfing", dir: "LONG", why: "no 09:20 bias" }] }),
+    "Signal Desk: no alert today · month 0 alerts\n  09:20 bias none · 1 setup blocked: Bullish engulfing ↑ 12:15 (no 09:20 bias)");
+  eq(signalLine([], [], { morning: "DOWN", blocked: [] }), "Signal Desk: no alert today · month 0 alerts\n  09:20 bias ↓ · no setup formed");
+  const a = { kind: "PDH breakout", dir: "LONG", time: "10:15", status: "HIT", pts: 30, opt_pnl: null };
+  eq(signalLine([a], [a], { morning: "UP", blocked: [] }), signalLine([a], [a]));
+});

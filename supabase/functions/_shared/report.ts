@@ -8,7 +8,19 @@ export interface PracticeRow { status: string; pnl_rs: number | null; entry_at: 
 export interface SigRow { kind: string; dir: string; time: string; status: string; pts: number | null; opt_pnl: number | null; sent?: boolean; practice_only?: boolean }
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 /** One Signal Desk line: today's alerts with results, plus the month's record. */
-export function signalLine(today: SigRow[], month: SigRow[]): string {
+export interface SigNote { morning: "UP" | "DOWN" | null; blocked: { time: string; kind: string; dir: string; why: string }[] }
+/** "Why no signal" (owner 6 Dec 2026): the 09:20 bias and the setups the live filter blocked. */
+export function whyLine(note: SigNote | null | undefined, alerts: number): string {
+  if (!note) return "";
+  const b = note.blocked.map((x) => `${x.kind} ${x.dir === "LONG" ? "↑" : "↓"} ${x.time} (${x.why})`);
+  const bias = `09:20 bias ${note.morning === "UP" ? "↑" : note.morning === "DOWN" ? "↓" : "none"}`;
+  if (b.length) return `\n  ${bias} · ${plural(b.length, "setup")} blocked: ${b.join("; ")}`;
+  return alerts ? "" : `\n  ${bias} · no setup formed`;
+}
+export function signalLine(today: SigRow[], month: SigRow[], note?: SigNote | null): string {
+  return signalBase(today, month) + whyLine(note, today.length);
+}
+function signalBase(today: SigRow[], month: SigRow[]): string {
   const done = (r: SigRow[]) => r.filter((x) => ["HIT", "MISS", "TIME"].includes(x.status));
   const t = today.map((x) => `${x.kind} ${x.dir === "LONG" ? "↑" : "↓"} ${x.time} ${x.status === "OPEN" ? "open" : `${x.status} ${x.pts != null ? `${x.pts > 0 ? "+" : ""}${Math.round(x.pts)} pts` : ""}`}${x.opt_pnl != null ? ` (option ${rs(x.opt_pnl)})` : ""}${x.practice_only ? " · practice" : ""}`);
   const m = done(month), hit = m.filter((x) => x.status === "HIT").length;
@@ -65,7 +77,7 @@ export function realSection(day: RealDay | null, trades: RealTrade[], month: Mon
   return { text: lines.join("\n"), insights };
 }
 
-export function paperSection(trToday: PaperSignal[], trMonth: PaperSignal[], sigToday: SigRow[] = [], sigMonth: SigRow[] = []): string {
+export function paperSection(trToday: PaperSignal[], trMonth: PaperSignal[], sigToday: SigRow[] = [], sigMonth: SigRow[] = [], sigNote: SigNote | null = null): string {
   const closed = (r: PaperSignal[]) => r.filter((s) => ["TARGET", "SL", "TIME_EXIT"].includes(s.status) && s.pnl_rs != null);
   const today = closed(trToday), month = closed(trMonth);
   const sum = (r: PaperSignal[]) => r.reduce((a, s) => a + (s.pnl_rs ?? 0), 0);
@@ -73,7 +85,7 @@ export function paperSection(trToday: PaperSignal[], trMonth: PaperSignal[], sig
   const todayTxt = today.length ? `${today.length} trade${today.length === 1 ? "" : "s"} ${rs(sum(today))} (${today.map((s) => s.status).join(", ")})`
     : trToday.length ? `${trToday.length} setup${trToday.length === 1 ? "" : "s"}, no trade closed` : "no setup";
   return ["2️⃣ SIGNALS (paper)", `Trend Rider: today ${todayTxt} · month ${rs(sum(month))} (${plural(month.length, "trade")}${month.length ? `, ${win}% won` : ""})`,
-    signalLine(sigToday, sigMonth)].join("\n");
+    signalLine(sigToday, sigMonth, sigNote)].join("\n");
 }
 
 export function practiceSection(rows: PracticeRow[], balance: number | null): { text: string; insights: string[] } {
@@ -94,11 +106,11 @@ export function practiceSection(rows: PracticeRow[], balance: number | null): { 
 }
 
 export function dayReport(date: string, real: { day: RealDay | null; trades: RealTrade[]; month: MonthInfo | null },
-  paper: { today: PaperSignal[]; month: PaperSignal[]; sigToday?: SigRow[]; sigMonth?: SigRow[] }, practice: { rows: PracticeRow[]; balance: number | null }): string {
+  paper: { today: PaperSignal[]; month: PaperSignal[]; sigToday?: SigRow[]; sigMonth?: SigRow[]; sigNote?: SigNote | null }, practice: { rows: PracticeRow[]; balance: number | null }): string {
   const d = new Date(date + "T00:00:00Z").toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" });
   const r = realSection(real.day, real.trades, real.month), p = practiceSection(practice.rows, practice.balance);
   const insights = [...r.insights, ...p.insights];
-  return [`📊 DAY REPORT · ${d}`, r.text, paperSection(paper.today, paper.month, paper.sigToday, paper.sigMonth), p.text,
+  return [`📊 DAY REPORT · ${d}`, r.text, paperSection(paper.today, paper.month, paper.sigToday, paper.sigMonth, paper.sigNote), p.text,
     insights.length ? `💡 ${insights.join("\n💡 ")}` : "✅ No warning signs today.", "(P&L before charges)"].join("\n\n");
 }
 

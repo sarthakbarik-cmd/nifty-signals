@@ -2,13 +2,13 @@
 // Alerts only — never places an order. Auth: scheduler secret.
 //  scan — 1 minute after each 15-min close: Nifty 15-min setups (PDH/PDL breakout, candle at a key level), WITH the 09:20
 //         morning bias, signal candle closing 10:00–13:45, max 5 Telegram alerts a day. Real account locked → "practice only".
-//  eod  — 15:33 IST: paper-track today's alerts (index +30 / −20, else 15:15; ATM option 1 lot, ₹60 costs).
+//  eod  — 15:33 IST: save the "why no signal" note (09:20 bias + blocked setups) for the day report, then paper-track today's alerts (index +30 / −20, else 15:15; ATM option 1 lot, ₹60 costs).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import type { Candle } from "../_shared/candles.ts";
 import { computeLevels } from "../_shared/levels.ts";
 import { sendTelegram } from "../_shared/notify.ts";
-import { alertText, liveFilter, morningBias, scanSignals, SIG, type Signal, trackIndex, trackOption } from "../_shared/signals.ts";
+import { alertText, dayNote, liveFilter, morningBias, scanSignals, SIG, type Signal, trackIndex, trackOption } from "../_shared/signals.ts";
 import { candleDate, candleSlot } from "../_shared/time.ts";
 
 const NIFTY = "NSE_INDEX|Nifty 50", COST = 60;
@@ -112,12 +112,25 @@ async function liveRecord(): Promise<Record<string, string | undefined>> {
   return out;
 }
 
+async function saveDayNote(token: string, date: string) {
+  const c1 = await niftyRecent(token, date), lv = prevLevels(c1, date);
+  if (!lv || !c1.some((c) => candleDate(c.t) === date)) return null;
+  const mb = morningBias(c1.filter((c) => candleDate(c.t) === date), lv).bias;
+  const note = dayNote(date, scanSignals(c1, new Set([date])), mb);
+  await db.from("app_config").upsert({ key: "sigdesk_day", value: note, updated_at: new Date().toISOString() });
+  await log("info", `day note ${date}: bias ${mb ?? "none"}, ${note.blocked.length} blocked`, note as any);
+  return note;
+}
+
 async function eod(dateArg?: string) {
   const date = dateArg ?? ist().date;
-  const { data: rows } = await db.from("signal_alerts").select("*").eq("date", date);
-  if (!rows?.length) return { date, tracked: 0 };
   const { data: token } = await db.rpc("srv_get_token");
   if (!token) return { skipped: "no Upstox token" };
+  // "why no signal" for the day report (owner 6 Dec 2026): 09:20 bias + every setup the live filter blocked
+  let note = null;
+  try { note = await saveDayNote(token as string, date); } catch (e) { await log("warn", `day note failed: ${(e as Error).message}`); }
+  const { data: rows } = await db.from("signal_alerts").select("*").eq("date", date);
+  if (!rows?.length) return { date, tracked: 0, note };
   const idx = toCandles((await up(token as string, `/v3/historical-candle/intraday/${enc(NIFTY)}/minutes/1`)).data?.candles).filter((c) => candleDate(c.t) === date);
   const out = [];
   for (const r of rows as any[]) {

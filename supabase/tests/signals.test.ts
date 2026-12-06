@@ -81,3 +81,15 @@ Deno.test("option tracking: open of the signal minute → close of the exit minu
   eq(trackOption([m("09:59", 90, 91), m("10:00", 92, 95), m("10:05", 96, 108), m("10:06", 108, 110)], s, "10:05"), { entry: 92, exit: 108 });
   eq(trackOption([m("10:00", 92, 95), m("15:14", 80, 78), m("15:15", 77, 76)], s, "15:15"), { entry: 92, exit: 78 });
 });
+
+Deno.test("why no signal: blocked reasons mirror the live filter", async () => {
+  const { blockedWhy, dayNote } = await import("../functions/_shared/signals.ts");
+  const s = (o: Record<string, unknown>) => ({ setup: "PDHL", kind: "PDH breakout", dir: "LONG", date: "2026-12-01", time: "12:30", close: 1, level: "PDH", level_price: 1, invalid: 0, ...o }) as any;
+  eq(blockedWhy(s({}), "UP"), null);
+  eq(blockedWhy(s({}), null), "no 09:20 bias");
+  eq(blockedWhy(s({ dir: "SHORT" }), "UP"), "against 09:20 bias ↑");
+  eq(blockedWhy(s({ time: "09:45" }), "UP"), "outside 10:00–14:00");
+  eq(blockedWhy(s({ setup: "ORB" }), "UP"), "ORB not live");
+  const n = dayNote("2026-12-01", [s({}), s({ dir: "SHORT", kind: "Evening star", time: "11:45" }), s({ date: "2026-11-30" })], "UP");
+  eq(n, { date: "2026-12-01", morning: "UP", blocked: [{ time: "11:45", kind: "Evening star", dir: "SHORT", why: "against 09:20 bias ↑" }] });
+});

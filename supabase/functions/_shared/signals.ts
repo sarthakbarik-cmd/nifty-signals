@@ -165,6 +165,22 @@ export function liveFilter(sigs: Signal[], morning: "UP" | "DOWN" | null): Signa
   return sigs.filter((s) => LIVE.setups.includes(s.setup) && s.time >= LIVE.from && s.time <= LIVE.to && morning != null &&
     (morning === "UP") === (s.dir === "LONG"));
 }
+/** Why a setup did NOT become a live alert (null = it passes the live filter). Mirrors liveFilter (owner 6 Dec 2026: daily "why no signal"). */
+export function blockedWhy(s: Signal, morning: "UP" | "DOWN" | null): string | null {
+  if (!LIVE.setups.includes(s.setup)) return `${s.setup} not live`;
+  if (s.time < LIVE.from || s.time > LIVE.to) return "outside 10:00–14:00";
+  if (morning == null) return "no 09:20 bias";
+  if ((morning === "UP") !== (s.dir === "LONG")) return `against 09:20 bias ${morning === "UP" ? "↑" : "↓"}`;
+  return null;
+}
+export interface Blocked { time: string; kind: string; dir: Dir; why: string }
+export interface SigDayNote { date: string; morning: "UP" | "DOWN" | null; blocked: Blocked[] }
+/** End-of-day note: the 09:20 bias and every setup the live filter blocked. */
+export function dayNote(date: string, sigs: Signal[], morning: "UP" | "DOWN" | null): SigDayNote {
+  const blocked: Blocked[] = [];
+  for (const s of sigs.filter((x) => x.date === date)) { const why = blockedWhy(s, morning); if (why) blocked.push({ time: s.time, kind: s.kind, dir: s.dir, why }); }
+  return { date, morning, blocked };
+}
 /** Backtest record shown until the live record has 10+ closed alerts (with 09:20 bias, Dec 2025 – Nov 2026). */
 export const BACKTEST_RECORD: Record<Setup, string> = { PDHL: "backtest 50% of 72", CANDLE: "backtest 45% of 98", ORB: "dropped" };
 const F = (x: number) => Math.round(x).toLocaleString("en-IN");

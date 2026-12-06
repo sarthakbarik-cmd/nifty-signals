@@ -21,7 +21,7 @@ import {
   tradeCharges, tradePnl, UNDERLYINGS,
 } from "../_shared/practice.ts";
 import { sendTelegram } from "../_shared/notify.ts";
-import { dayReport, monthReport } from "../_shared/report.ts";
+import { dayReport, monthReport, type SigNote } from "../_shared/report.ts";
 import { fmtRule, nextMonthStart, RULES, splitChanges } from "../_shared/rules.ts";
 import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
@@ -275,12 +275,13 @@ async function sendReport(date: string): Promise<string> {
   const { data: trMonth } = await db.from("signals").select("status,pnl_rs,side,date").gte("date", paperFrom).lte("date", date);
   const { data: sigRows } = await db.from("signal_alerts").select("date,kind,dir,time,status,pts,opt_pnl,sent,practice_only").gte("date", m0).lte("date", date).order("time");
   const ms = monthStats(((monthRows ?? []) as { pnl: number }[]).map((r) => Number(r.pnl)));
-  const r = await rules(), prac = await todays(date);
+  const r = await rules(), prac = await todays(date), sigNote = await cfg<SigNote & { date: string }>("sigdesk_day");
   const text = dayReport(date,
     { day: day ? { ...day, alerts: day.alerts ?? [] } as any : null, trades: (trades ?? []) as any,
       month: { total: ms.mtd, target: c.month_target, floor: monthFloor(ms.peak, c), lock: (await monthLock(date))?.reason ?? null } },
     { today: (trToday ?? []) as any, month: (trMonth ?? []) as any,
-      sigToday: ((sigRows ?? []) as any[]).filter((x) => x.date === date), sigMonth: (sigRows ?? []) as any },
+      sigToday: ((sigRows ?? []) as any[]).filter((x) => x.date === date), sigMonth: (sigRows ?? []) as any,
+      sigNote: sigNote?.date === date ? sigNote : null },
     { rows: prac as any, balance: practiceAccount(await accountTrades(r), r).balance });
   await telegram(text);
   return text;
