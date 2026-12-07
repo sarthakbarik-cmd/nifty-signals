@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
   <script>try { const t = localStorage.getItem("nd-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <link rel="stylesheet" href="style.css?v=20261207a" />
+  <link rel="stylesheet" href="style.css?v=20261207b" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -240,7 +240,7 @@
 
         <!-- Reports: Signal Desk + Trend Rider (paper) -->
         <div id="at-reports" class="at hidden">
-          <div class="seg wide" id="rp-tabs"><button data-rp="sd" class="on">Signal Desk</button><button data-rp="tr">Trend Rider</button></div>
+          <div class="seg wide" id="rp-tabs"><button data-rp="sd" class="on">Signal Desk</button><button data-rp="tr">Trend Rider</button><button data-rp="rc">Research</button></div>
           <div id="rp-sd">
             <section class="card">
               <div class="card-head"><h2>This month</h2><span class="sub-label">Nifty 15-min setups · +30 / −20 points</span></div>
@@ -252,6 +252,19 @@
               <div class="card-head"><h2>History</h2><select id="sd-filter" aria-label="Filter by setup"><option value="">All setups</option></select></div>
               <div id="sd-history"></div>
             </section>
+          </div>
+          <div id="rp-rc" class="hidden">
+            <section class="card">
+              <div class="card-head"><h2>Angel One research calls</h2><button id="btn-rc-refresh" class="tool">Refresh</button></div>
+              <p class="hint">Index-option calls from the research channel, paper-traded only — no order is ever placed. Entry must fill within
+                30 minutes of the call at up to 5% above the entry range; 1 lot, real charges. <b>A</b> follows every message (exits at Book Profit),
+                <b>B</b> holds to the call's target / stop-loss / expiry, <b>C</b> is B closed at 15:15 the same day.</p>
+              <div class="hint" id="rc-listener"></div>
+              <div class="seg" id="rc-var"><button data-v="a">A · follow messages</button><button data-v="b" class="on">B · original call</button><button data-v="c">C · intraday</button></div>
+              <div class="kpis" id="rc-kpis"></div>
+              <div id="rc-break"></div>
+            </section>
+            <section class="card"><div class="card-head"><h2>Calls</h2><span class="sub-label" id="rc-count"></span></div><div id="rc-list"></div></section>
           </div>
           <div id="rp-tr" class="hidden">
             <section class="card">
@@ -377,7 +390,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js?v=20261207a"></script>
-  <script type="module" src="app.js?v=20261207a"></script>
+  <script src="config.js?v=20261207b"></script>
+  <script type="module" src="app.js?v=20261207b"></script>
 </body>
 </html>

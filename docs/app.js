@@ -83,8 +83,9 @@ const RP = { cur: "sd" };
 function rpTab(name) {
   RP.cur = name;
   document.querySelectorAll("#rp-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.rp === name));
-  $("rp-sd").classList.toggle("hidden", name !== "sd"); $("rp-tr").classList.toggle("hidden", name !== "tr");
+  $("rp-sd").classList.toggle("hidden", name !== "sd"); $("rp-tr").classList.toggle("hidden", name !== "tr"); $("rp-rc").classList.toggle("hidden", name !== "rc");
   if (name === "tr") { loadResults(); loadSignals(); }
+  if (name === "rc") loadResearch();
 }
 document.querySelectorAll("#rp-tabs button").forEach((b) => (b.onclick = () => rpTab(b.dataset.rp)));
 /** Account → ⚙ Settings with one section opened (conn · rules · tg · profile · app · backup · adv). */
@@ -1493,8 +1494,59 @@ async function loadJournal() {
           ${ol.map((o) => `<div class="ord"><span class="tm">${hm(o.placed_at)}</span><div><div class="t">${esc(o.txn ?? "")} ${nm(o.symbol)} · ${o.qty ?? ""}</div>
             <div class="m">${esc(o.order_type ?? "")}${o.trigger_price ? ` · trigger ${num(o.trigger_price)}` : ""}${o.avg_price ? ` · filled @ ${num(o.avg_price)}` : o.price ? ` @ ${num(o.price)}` : ""}${o.history?.length > 1 ? ` · modified ${o.history.length - 1}×` : ""}</div></div>
             <div class="r"><span class="pill ${/complete/i.test(o.status ?? "") ? "ok" : /reject|cancel/i.test(o.status ?? "") ? "" : "warn"}">${esc(o.status ?? "")}</span></div></div>`).join("")}</details>` : ""}
-      </div>`; }).join("") : `<p class="hint">No saved trading days in this period. The journal is saved at 15:40 on trading days.</p>`;
+      </div>`; }).join("") : `<p class="hint">No saved trading days in this period. The journal is saved at 15:50 on trading days.</p>`;
   document.querySelectorAll("#jr-days .day-row").forEach((b) => (b.onclick = () => $(`jd-${b.dataset.jd}`).classList.toggle("hidden")));
+}
+
+// Account → Reports → Research: Angel One index-option calls, paper-tracked by the server (read-only here)
+const RC = { v: "b", rows: [] };
+document.querySelectorAll("#rc-var button").forEach((b) => (b.onclick = () => { RC.v = b.dataset.v; document.querySelectorAll("#rc-var button").forEach((x) => x.classList.toggle("on", x === b)); rcRender(); }));
+$("btn-rc-refresh").onclick = () => loadResearch();
+async function loadResearch() {
+  try {
+    const [calls, lst] = await Promise.all([
+      rows(sb.from("research_calls").select("*").order("posted_at", { ascending: false }).limit(500)),
+      rows(sb.from("app_config").select("value").eq("key", "research_listener")),
+    ]);
+    RC.rows = calls;
+    const l = lst[0]?.value, age = l?.last_seen ? (Date.now() - Date.parse(l.last_seen)) / 60000 : null;
+    $("rc-listener").innerHTML = l ? `Listener ${age != null && age < 12 ? `<span class="pill ok">online</span>` : `<span class="pill warn">offline</span>`} · ${esc(l.channel ?? "")} · last check-in ${esc(new Date(l.last_seen).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }))}`
+      : `Listener not connected yet — set it up on the Oracle server (oracle/install_research.sh).`;
+    rcRender();
+  } catch (e) { $("rc-list").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+function rcRender() {
+  const all = RC.rows.filter((r) => !r.deleted || r.sim?.entry === "FILLED"), v = RC.v;
+  const filled = all.filter((r) => r.sim?.entry === "FILLED"), decided = all.filter((r) => ["FILLED", "NOT_FILLED"].includes(r.sim?.entry));
+  const done = filled.filter((r) => r.sim?.[v] && r.sim[v].status !== "OPEN"), wins = done.filter((r) => r.sim[v].pnl_lot > 0);
+  const net = done.reduce((a, r) => a + r.sim[v].pnl_lot, 0);
+  const avg = (l) => (l.length ? l.reduce((a, r) => a + r.sim[v].pnl_lot, 0) / l.length : null);
+  const aw = avg(wins), al = avg(done.filter((r) => r.sim[v].pnl_lot <= 0));
+  const claimed = all.filter((r) => r.book_pct != null);
+  const kpi = (l, val, c = "", sub = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${val}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  $("rc-kpis").innerHTML = [
+    kpi("Net per lot", done.length ? rs(net) : "–", net >= 0 ? "up" : "down", `${done.length} closed · after charges`),
+    kpi("Won", done.length ? `${Math.round((wins.length / done.length) * 100)}%` : "–", "", `${wins.length} of ${done.length}`),
+    kpi("Avg win / loss", done.length ? `${aw != null ? rs(aw) : "–"} / ${al != null ? rs(al) : "–"}` : "–"),
+    kpi("Filled", decided.length ? `${Math.round((filled.length / decided.length) * 100)}%` : "–", "", `${filled.length} of ${decided.length} calls`),
+  ].join("");
+  // patterns: by index, CE/PE, hour of call; claimed vs measured
+  const grp = (f) => { const m = new Map(); for (const r of done) { const k = f(r); const g = m.get(k) ?? { n: 0, w: 0, p: 0 }; g.n++; g.w += r.sim[v].pnl_lot > 0 ? 1 : 0; g.p += r.sim[v].pnl_lot; m.set(k, g); } return [...m].sort(); };
+  const line = (t, l) => l.length ? `<div class="hint"><b>${t}:</b> ${l.map(([k, g]) => `${esc(k)} ${g.w}/${g.n} ${rs(g.p)}`).join(" · ")}</div>` : "";
+  const hr = (r) => `${new Date(Date.parse(r.posted_at) + 330 * 60000).toISOString().slice(11, 13)}:00`;
+  const mae = filled.filter((r) => r.sim?.mae_pct != null), avgMae = mae.length ? mae.reduce((a, r) => a + r.sim.mae_pct, 0) / mae.length : null;
+  $("rc-break").innerHTML = line("Index", grp((r) => r.underlying)) + line("Type", grp((r) => r.opt_type)) + line("Call time", grp(hr)) +
+    (avgMae != null ? `<div class="hint"><b>Average worst dip after entry:</b> ${avgMae.toFixed(1)}%</div>` : "") +
+    (claimed.length ? `<div class="hint"><b>Book Profit claims:</b> ${claimed.length} · channel average +${(claimed.reduce((a, r) => a + +r.book_pct, 0) / claimed.length).toFixed(1)}% vs measured (A) ${(() => { const m = claimed.filter((r) => r.sim?.a?.pct != null); return m.length ? `${(m.reduce((a, r) => a + r.sim.a.pct, 0) / m.length).toFixed(1)}%` : "–"; })()}</div>` : "");
+  const ST = { WAITING: "waiting for entry", NOT_FILLED: "not filled in 30 min", OPEN: "open", CLOSED: "closed", REVIEW: "needs review" };
+  $("rc-count").textContent = `${all.length} call${all.length === 1 ? "" : "s"}`;
+  $("rc-list").innerHTML = RC.rows.length ? RC.rows.map((r) => {
+    const s = r.sim, x = s?.[v], when = new Date(r.posted_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+    const exp = new Date(r.expiry + "T00:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" });
+    const res = x && x.status !== "OPEN" ? `<b class="${x.pnl_lot >= 0 ? "up" : "down"}">${rs(x.pnl_lot)}</b>` : `<span class="pill ${r.status === "REVIEW" ? "warn" : ""}">${ST[r.status] ?? esc(r.status)}</span>`;
+    return `<div class="ord"><span class="tm">${esc(when)}</span><div><div class="t">${esc(r.underlying)} ${esc(exp)} ${num(r.strike)} ${esc(r.opt_type)}${r.edited ? ` <span class="pill warn">edited</span>` : ""}${r.deleted ? ` <span class="pill warn">deleted</span>` : ""}</div>
+      <div class="m">entry ${num(r.entry_lo)}–${num(r.entry_hi)} · target ${num(r.target)} · SL ${num(r.sl)}${s?.fill ? ` · filled ${num(s.fill.price)}${s.fill.slip_pct > 0 ? ` (+${s.fill.slip_pct}%)` : ""}` : ""}${x && x.status !== "OPEN" ? ` · ${esc(x.status)} ${num(x.exit_price)}` : ""}${r.book_price != null ? ` · channel booked ${num(r.book_price)}` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</div></div>
+      <div class="r">${res}</div></div>`; }).join("") : `<p class="hint">No research calls yet. They appear here once the listener on the Oracle server is running.</p>`;
 }
 
 // Practice → Trade: today's Signal Desk alerts as chips above the chart (tap a running one = "Practise this")

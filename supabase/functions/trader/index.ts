@@ -12,6 +12,8 @@
 //                        then the end-of-day Telegram report (real · paper · Practice Desk). report {date?} re-sends it.
 //                        On the month's last trading day also the monthly report (month_report {month?} re-sends it).
 //                        health {report?} — 23:25 IST daily: data-size / function-call alerts; quarterly Data-health report.
+// Research listener (same Oracle server, same id + secret, checked WITHOUT touching last_seen): research_in {event, msg_id, date, text}
+//                        — Angel One index-option research calls, paper-tracked by the guard tick (see _shared/research.ts). Paper only.
 // Oracle executor (own id + secret, paired from the dashboard): exec_hello | exec_sync — every 5 s; Supabase decides,
 //                        the executor (fixed IP) carries out exits. Never opens a position.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -23,6 +25,7 @@ import {
 import { sendTelegram } from "../_shared/notify.ts";
 import { dayReport, monthReport, type SigNote } from "../_shared/report.ts";
 import { fmtRule, nextMonthStart, RULES, splitChanges } from "../_shared/rules.ts";
+import { type Bar, callStatus, contractId, entryMessage, parseResearch, type RCall, simulateCall } from "../_shared/research.ts";
 import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -204,7 +207,148 @@ async function guard() {
   }
   // 3. practice backup tick (the page ticks every few seconds while open)
   out.practice_updates = await tick(now);
+  // 4. research calls (paper): replay today's 1-minute option candles for every waiting / open call
+  try { out.research = await researchTick(now); } catch (e) { await logThrottled("warn", `research tick: ${(e as Error).message}`); }
   return out;
+}
+
+// --------------------------------------------------------------------------- research calls (paper only; never an order)
+/** Finds the Upstox contract for a call: instrument key, symbol, lot size. */
+async function researchContract(c: { underlying: string; expiry: string; opt: string; strike: number }) {
+  const u = UNDERLYINGS[c.underlying];
+  if (!u) return null;
+  const list = ((await up(`/v2/option/contract?instrument_key=${enc(u.key)}&expiry_date=${c.expiry}`)).data ?? []) as Record<string, any>[];
+  const x = list.find((o) => Number(o.strike_price) === Number(c.strike) && o.instrument_type === c.opt && String(o.expiry).slice(0, 10) === c.expiry);
+  return x ? { instrument_key: String(x.instrument_key), symbol: String(x.trading_symbol ?? ""), lot_size: Number(x.lot_size) } : null;
+}
+
+const toBars = (raw: any[][]) => raw.map((x) => ({ t: String(x[0]), o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +(x[5] ?? 0), oi: +(x[6] ?? 0) }))
+  .sort((a, b) => a.t.localeCompare(b.t));
+
+/** All 1-minute candles of `key` from `from` (IST date) to now: past days from trade_candles (fetched once if missing), today live. */
+async function researchBars(key: string, symbol: string | null, from: string, now: Date): Promise<Bar[]> {
+  const today = ist(now).date;
+  const { data: stored } = await db.from("trade_candles").select("date,candles").eq("instrument_token", key).gte("date", from).lt("date", today);
+  const have = new Map((stored ?? []).map((r) => [String(r.date), r.candles as Bar[]]));
+  const holidays = new Set<string>((await cfg<{ dates: string[] }>("holidays"))?.dates ?? []);
+  const missing: string[] = [];
+  for (let d = from; d < today; d = new Date(Date.parse(d + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10)) {
+    if (wd(d) <= 4 && !holidays.has(d) && !have.has(d)) missing.push(d);
+  }
+  if (missing.length) {
+    const raw = ((await up(`/v3/historical-candle/${enc(key)}/minutes/1/${missing[missing.length - 1]}/${missing[0]}`)).data?.candles ?? []) as any[][];
+    const byDay = new Map<string, ReturnType<typeof toBars>>();
+    for (const b of toBars(raw)) { const d = ist(new Date(b.t)).date; if (!byDay.has(d)) byDay.set(d, []); byDay.get(d)!.push(b); }
+    for (const [d, candles] of byDay) {
+      await db.from("trade_candles").upsert({ date: d, instrument_token: key, symbol, count: candles.length, candles, fetched_at: new Date().toISOString() });
+      have.set(d, candles);
+    }
+  }
+  let todays: Bar[] = [];
+  if (from <= today) {
+    const raw = ((await up(`/v3/historical-candle/intraday/${enc(key)}/minutes/1`)).data?.candles ?? []) as any[][];
+    const candles = toBars(raw).filter((c) => ist(new Date(c.t)).date === today);
+    if (candles.length) {
+      await db.from("trade_candles").upsert({ date: today, instrument_token: key, symbol, count: candles.length, candles, fetched_at: new Date().toISOString() });
+      todays = candles;
+    }
+  }
+  return [...[...have.entries()].sort().flatMap(([, c]) => c), ...todays];
+}
+
+/** Re-scores one call from its candles and saves the result; sends the entry alert once. */
+async function researchRescore(row: Record<string, any>, now: Date, bars?: Bar[]) {
+  if (!row.instrument_key || row.deleted) return null;
+  const from = ist(new Date(row.posted_at)).date;
+  bars ??= await researchBars(row.instrument_key, row.symbol, from, now);
+  const sim = simulateCall({ posted_at: row.posted_at, entry_lo: +row.entry_lo, entry_hi: +row.entry_hi, target: +row.target, sl: +row.sl,
+    expiry: String(row.expiry), lot: +row.lot_size, book_at: row.book_at }, bars, now);
+  const status = callStatus(sim);
+  const patch: Record<string, unknown> = { sim, status, updated_at: now.toISOString() };
+  if (sim.entry === "FILLED" && !row.entry_alerted) {
+    patch.entry_alerted = true;
+    await telegram(entryMessage({ underlying: row.underlying, expiry: String(row.expiry), opt: row.opt_type, strike: +row.strike,
+      entry_lo: +row.entry_lo, entry_hi: +row.entry_hi, target: +row.target, sl: +row.sl }, sim));
+  }
+  await db.from("research_calls").update(patch).eq("id", row.id);
+  return status;
+}
+
+async function researchTick(now = new Date()) {
+  const { data } = await db.from("research_calls").select("*").in("status", ["WAITING", "OPEN"]).eq("deleted", false);
+  const rows = data ?? [];
+  if (!rows.length) return 0;
+  const cache = new Map<string, Bar[]>(); // one candle fetch per contract per tick
+  for (const row of rows) {
+    try {
+      const k = `${row.instrument_key}|${ist(new Date(row.posted_at)).date}`;
+      if (!cache.has(k)) cache.set(k, await researchBars(row.instrument_key, row.symbol, ist(new Date(row.posted_at)).date, now));
+      await researchRescore(row, now, cache.get(k));
+    } catch (e) { await logThrottled("warn", `research call ${row.id}: ${(e as Error).message}`); }
+  }
+  return rows.length;
+}
+
+/** Messages from the Oracle listener: new | edit | delete | ping. Idempotent (the listener re-sends recent messages on restart). */
+async function researchIn(body: Record<string, any>) {
+  const { data: ok } = await db.rpc("srv_exec_check", { p_id: body.id, p_secret: body.secret });
+  if (!ok) throw new HttpError(401, "listener not paired");
+  const event = String(body.event ?? "");
+  const now = new Date();
+  if (event === "ping") { await setCfg("research_listener", { last_seen: now.toISOString(), version: String(body.version ?? "").slice(0, 20), channel: String(body.channel ?? "").slice(0, 80) }); return { ok: true }; }
+  const msgId = Number(body.msg_id);
+  if (!Number.isSafeInteger(msgId)) throw new HttpError(400, "bad msg_id");
+  const { data: prev } = await db.from("research_msgs").select("*").eq("msg_id", msgId).maybeSingle();
+
+  if (event === "delete") {
+    if (!prev) return { ok: true, known: false };
+    await db.from("research_msgs").update({ deleted_at: now.toISOString() }).eq("msg_id", msgId);
+    if (prev.call_id) await db.from("research_calls").update({ deleted: true, note: "deleted by the channel (kept for accuracy)", updated_at: now.toISOString() }).eq("id", prev.call_id);
+    await log("info", `research: message ${msgId} deleted by the channel`);
+    return { ok: true };
+  }
+  if (event !== "new" && event !== "edit") throw new HttpError(400, "bad event");
+  const text = String(body.text ?? "").slice(0, 4000);
+  const postedAt = new Date(String(body.date));
+  if (!text || isNaN(postedAt.getTime())) throw new HttpError(400, "bad message");
+  if (prev && prev.text === text) return { ok: true, unchanged: true };
+
+  const p = parseResearch(text);
+  const edits = prev ? [...(prev.edits ?? []), { at: now.toISOString(), text: prev.text }] : [];
+  await db.from("research_msgs").upsert({ msg_id: msgId, posted_at: postedAt.toISOString(), text, kind: p.kind, why: p.kind === "OTHER" ? p.why : null,
+    edits, call_id: prev?.call_id ?? null });
+
+  if (p.kind === "CALL") {
+    const c = p as RCall;
+    const base = { msg_id: msgId, posted_at: postedAt.toISOString(), side: c.side, underlying: c.underlying, expiry: c.expiry, opt_type: c.opt,
+      strike: c.strike, entry_lo: c.entry_lo, entry_hi: c.entry_hi, target: c.target, sl: c.sl, est_pct: c.est_pct, edited: !!prev, updated_at: now.toISOString() };
+    let extra: Record<string, unknown> = {};
+    if (c.side !== "BUY") extra = { status: "REVIEW", note: "Sell calls are not paper-traded" };
+    else {
+      const k = await researchContract(c).catch(() => null);
+      extra = k ? { ...k, status: "WAITING", note: null } : { status: "REVIEW", note: "contract not found on Upstox" };
+    }
+    const { data: row, error } = await db.from("research_calls").upsert({ ...base, ...extra }, { onConflict: "msg_id" }).select("*").single();
+    if (error) throw new Error(error.message);
+    await db.from("research_msgs").update({ call_id: row.id }).eq("msg_id", msgId);
+    if (prev) await log("info", `research: call ${row.id} was EDITED by the channel`, { before: prev.text, after: text });
+    if (row.status === "WAITING") { try { await researchRescore(row, now); } catch { /* the guard tick retries */ } }
+    return { ok: true, call_id: row.id, status: row.status };
+  }
+  if (p.kind === "BOOK") {
+    // link to the latest call on the same contract posted before this message
+    const { data: calls } = await db.from("research_calls").select("*").eq("underlying", p.underlying).eq("expiry", p.expiry).eq("opt_type", p.opt)
+      .eq("strike", p.strike).lte("posted_at", postedAt.toISOString()).order("posted_at", { ascending: false }).limit(1);
+    const row = calls?.[0];
+    if (!row) { await log("warn", `research: Book Profit for ${contractId(p)} has no matching call`); return { ok: true, linked: false }; }
+    if (row.book_msg_id && row.book_msg_id !== msgId) return { ok: true, linked: row.id, note: "call already had a Book Profit" };
+    const { data: upd } = await db.from("research_calls").update({ book_msg_id: msgId, book_at: postedAt.toISOString(), book_price: p.price, book_pct: p.pct, updated_at: now.toISOString() })
+      .eq("id", row.id).select("*").single();
+    await db.from("research_msgs").update({ call_id: row.id }).eq("msg_id", msgId);
+    if (upd && ["OPEN", "CLOSED"].includes(upd.status)) { try { await researchRescore(upd, now); } catch { /* retried */ } }
+    return { ok: true, linked: row.id };
+  }
+  return { ok: true, kind: "OTHER" };
 }
 
 // --------------------------------------------------------------------------- trade journal (15:50 IST)
@@ -565,6 +709,7 @@ Deno.serve(async (req) => {
       return json({ status: data });
     }
     if (action === "exec_sync") return json(await execSync(body));
+    if (action === "research_in") return json(await researchIn(body));
     await requireOwner(req);
     switch (action) {
       case "exec_approve": { const { data } = await db.rpc("srv_exec_approve", { p_id: body.id }); await log("info", "executor approved", { id: body.id }); return json({ ok: data, state: await state() }); }
