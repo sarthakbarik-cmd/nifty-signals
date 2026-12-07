@@ -1,6 +1,6 @@
 // Candle grouping, 1m->15m roll-up and data-quality checks (pure).
 // "A day's candles are stored correctly" == report status 'ok'.
-import { candleDate, candleSlot, MARKET_OPEN_MIN, sessionSlots } from "./time.ts";
+import { auctionSlots, candleDate, candleSlot, MARKET_OPEN_MIN, sessionSlots } from "./time.ts";
 
 export interface Candle { t: string; o: number; h: number; l: number; c: number; v?: number; oi?: number; n?: number }
 export interface Issue { severity: "error" | "warn" | "info"; code: string; msg: string }
@@ -65,7 +65,8 @@ export function validateIntraday(candles: Candle[], intervalMin: number, label: 
   }
   const expSet = new Set(expected);
   const dupes = [...seen].filter(([, n]) => n > 1).map(([s]) => s).sort();
-  const unexpected = [...seen.keys()].filter((s) => !expSet.has(s)).sort();
+  const auction = new Set(auctionSlots(intervalMin)); // closing auction (from 7 Dec 2026): allowed, not counted as expected
+  const unexpected = [...seen.keys()].filter((s) => !expSet.has(s) && !auction.has(s)).sort();
   const missing = expected.filter((s) => !seen.has(s));
   if (dupes.length) issues.push(issue("error", `${label}_duplicate`, `${label}: duplicate candles at ${fmtList(dupes)}`));
   if (unexpected.length) issues.push(issue("error", `${label}_off_session`, `${label}: candles outside session grid at ${fmtList(unexpected)}`));

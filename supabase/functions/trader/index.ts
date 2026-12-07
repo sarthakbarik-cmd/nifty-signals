@@ -6,9 +6,9 @@
 //                        exec_approve {id} | exec_revoke {id} | feed_url | chart {key, days}
 //                        rules | rules_set {changes} | rules_cancel | telegram_test   (Settings page)
 //                        modify {id, sl_price, target_price, trail} | close_all        (Practice Desk positions)
-// Scheduler (x-cron-secret): guard — every minute 08:45–15:30 IST: morning unlock, server heartbeat check,
+// Scheduler (x-cron-secret): guard — every minute 08:45–15:50 IST (F&O trades until 15:45 from 7 Dec 2026): morning unlock, server heartbeat check,
 //                        practice backup tick, and the 1-minute Upstox watcher ONLY while the Oracle server is offline.
-//                        journal — 15:40 IST: today's real Upstox result + round-trip trades → real_days / real_trades,
+//                        journal — 15:50 IST (after the 15:45 F&O close): today's real Upstox result + round-trip trades → real_days / real_trades,
 //                        then the end-of-day Telegram report (real · paper · Practice Desk). report {date?} re-sends it.
 //                        On the month's last trading day also the monthly report (month_report {month?} re-sends it).
 //                        health {report?} — 23:25 IST daily: data-size / function-call alerts; quarterly Data-health report.
@@ -130,6 +130,9 @@ async function killSwitch(action: "DISABLE" | "ENABLE", only?: string[]) {
   return { changed: want, status: res.data };
 }
 
+/** Last minute the guard watcher and the Oracle executor stay live (F&O closes 15:45 from 7 Dec 2026; 5-min buffer). */
+const GUARD_END = "15:50";
+
 async function tradingNow(now = new Date()) {
   const { date, hhmm } = ist(now);
   const holidays = new Set<string>(((await cfg<{ dates: string[] }>("holidays"))?.dates ?? []));
@@ -138,7 +141,8 @@ async function tradingNow(now = new Date()) {
 
 async function guard() {
   const now = new Date(), { date, hhmm, trading } = await tradingNow(now);
-  if (!trading || hhmm < "08:45" || hhmm > "15:30") return { skipped: "outside market hours" };
+  // NSE from 7 Dec 2026: non-expiring index options trade until 15:45 (closing auction 15:30–15:40 for shares) → watch until 15:50
+  if (!trading || hhmm < "08:45" || hhmm > GUARD_END) return { skipped: "outside market hours" };
   const out: Record<string, unknown> = {};
   try { out.rules_applied = await applyPendingRules(date); } catch (e) { await log("error", `pending rules: ${(e as Error).message}`); }
   const ex = await activeExecutor();
@@ -203,7 +207,7 @@ async function guard() {
   return out;
 }
 
-// --------------------------------------------------------------------------- trade journal (15:40 IST)
+// --------------------------------------------------------------------------- trade journal (15:50 IST)
 const isLastTradingDayOfMonth = async (date: string) => {
   const holidays = new Set<string>(((await cfg<{ dates: string[] }>("holidays"))?.dates ?? []));
   for (let t = Date.parse(date + "T00:00:00Z") + 86400_000; ; t += 86400_000) {
@@ -270,7 +274,10 @@ async function saveTradeCandles(date: string, traded: Map<string, string | null>
 
 /** Coach data: today's Upstox order book (READ-ONLY GETs), with the full history of stop-loss orders. */
 async function saveOrders(date: string): Promise<number> {
-  const list = ((await up("/v2/order/retrieve-all")).data ?? []) as Record<string, any>[];
+  const resp = await up("/v2/order/retrieve-all");
+  const list = (resp.data ?? []) as Record<string, any>[];
+  // Diagnostic (7 Dec 2026: 3 trades but an empty order book at 15:40): record what Upstox returned. Read-only; no tokens in the reply.
+  if (!list.length) await log("warn", `order book empty for ${date}: status=${String(resp.status ?? "")} keys=${Object.keys(resp ?? {}).join(",")} data=${JSON.stringify(resp.data ?? null).slice(0, 120)}`);
   const rows = [];
   for (const o of list) {
     const isSl = /^SL/.test(String(o.order_type ?? ""));
@@ -378,7 +385,7 @@ async function execSync(body: Record<string, any>) {
   const { data: ok } = await db.rpc("srv_exec_auth", { p_id: body.id, p_secret: body.secret });
   if (!ok) throw new HttpError(401, "executor not paired");
   const now = new Date(), { date, hhmm, trading } = await tradingNow(now);
-  const live = trading && hhmm >= "09:00" && hhmm <= "15:30";
+  const live = trading && hhmm >= "09:00" && hhmm <= GUARD_END;
   if (!live) return { idle: true, interval_ms: 60_000 };
   const cfgP = await protectCfg();
   const out: Record<string, any> = { idle: false, interval_ms: 5_000, actions: { upstox: [], dhan: [] }, tokens: {} };

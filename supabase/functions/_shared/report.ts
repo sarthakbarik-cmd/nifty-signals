@@ -1,5 +1,5 @@
 // End-of-day Telegram report (step 2a, owner 1 Dec 2026): 1) real Upstox trades, 2) paper strategies, 3) Practice Desk.
-// Pure formatting + analysis; the trader function gathers the rows and sends the text after the 15:40 journal.
+// Pure formatting + analysis; the trader function gathers the rows and sends the text after the 15:50 journal.
 
 export interface RealDay { pnl: number; peak: number; trades: number | null; cap: number | null; lock_reason: string | null; alerts: string[] }
 export interface RealTrade { seq: number; symbol: string; side: string; qty: number; entry_at: string; exit_at: string | null; entry_price: number; exit_price: number | null; pnl: number | null; status: string }

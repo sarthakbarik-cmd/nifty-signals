@@ -1,6 +1,6 @@
 // Dashboard: Today (levels, Phase 2) and Data (candles, Phase 1) — Supabase edition.
 // Reads tables through owner-only RLS and calls the `api` Edge Function. No order actions anywhere.
-import { LiveChart, LiveFeed } from "./live.js?v=20261206a"; // ?v= : bump with index.html so files always match
+import { LiveChart, LiveFeed } from "./live.js?v=20261207a"; // ?v= : bump with index.html so files always match
 const { supabaseUrl, supabaseKey } = window.NIFTY_CONFIG;
 const sb = window.supabase.createClient(supabaseUrl, supabaseKey);
 
@@ -151,7 +151,7 @@ async function loadUpstoxStatus() {
   $("ov-conn-up").className = `dot ${ok ? "ok" : "err"}`;
   $("ov-conn-up").textContent = ok ? "Upstox connected" : "Upstox not logged in";
   const wk = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
-  OVA.up = !ok && !["Sat", "Sun"].includes(wk) && istHm() >= "08:30" && istHm() <= "15:30" ? "Upstox login needed for today — tap Connect, then Approve on your phone." : null;
+  OVA.up = !ok && !["Sat", "Sun"].includes(wk) && istHm() >= "08:30" && istHm() < "15:45" ? "Upstox login needed for today — tap Connect, then Approve on your phone." : null;
   ovAlert();
   if (ok) {
     el.className = "status ok";
@@ -890,6 +890,8 @@ function ladderTick(t) {
 }
 const chgInto = (el, ltp, cp) => { if (!(cp > 0) || ltp == null) { el.textContent = ""; return; } const p = ((ltp - cp) / cp) * 100; el.textContent = `${p >= 0 ? "+" : ""}${p.toFixed(1)}%`; el.className = `c ${p >= 0 ? "up" : "down"}`; };
 const istHm = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
+/** F&O is open 09:15–15:45 from 7 Dec 2026 (shares and the index 09:15–15:30, then the closing auction). Used for the Overview label and alerts only. */
+const foOpen = () => { const d = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" }); const t = istHm(); return !["Sat", "Sun"].includes(d) && t >= "09:15" && t < "15:45"; };
 const marketOpen = () => { const d = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" }); const t = istHm(); return !["Sat", "Sun"].includes(d) && t >= "09:15" && t <= "15:30"; };
 const rs = (x) => `${x < 0 ? "−" : x > 0 ? "+" : ""}₹${Math.round(Math.abs(x)).toLocaleString("en-IN")}`;
 
@@ -1376,7 +1378,7 @@ async function loadOverview() {
   const LABELS = ["Real account · today", "Practice · today", "Trend Rider · month"];
   const now = new Date(), wk = now.toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", weekday: "short" });
   $("ov-sub").textContent = `${now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" })} · ${
-    !["Sat", "Sun"].includes(wk) && istHm() >= "09:15" && istHm() <= "15:30" ? "Market open" : "Market closed"} · updated ${istHm()}`;
+    foOpen() ? (istHm() < "15:30" ? "Market open" : "F&O open till 15:45") : "Market closed"} · updated ${istHm()}`;
   const tiles = [null, null, null];
   const today = istToday(), m0 = today.slice(0, 8) + "01";
   try { // 3. paper: Trend Rider this month
@@ -1401,8 +1403,8 @@ async function loadOverview() {
     const ex = (pr.executors ?? []).find((e) => e.paired);
     const ago = ex?.last_seen ? Math.round((Date.now() - Date.parse(ex.last_seen)) / 1000) : null;
     $("ov-conn-ex").className = `dot ${!ex ? "err" : ago != null && ago < 120 ? "ok" : ""}`;
-    $("ov-conn-ex").textContent = !ex ? "Guard server not paired" : ago != null && ago < 120 ? "Guard server online" : marketOpen() ? "Guard server offline" : "Guard server idle (market closed)";
-    OVA.guard = !ex ? "Guard server is not paired — auto-protect is off." : marketOpen() && !(ago != null && ago < 120) ? "Guard server is offline — auto-protect isn't checking." : null;
+    $("ov-conn-ex").textContent = !ex ? "Guard server not paired" : ago != null && ago < 120 ? "Guard server online" : foOpen() ? "Guard server offline" : "Guard server idle (market closed)";
+    OVA.guard = !ex ? "Guard server is not paired — auto-protect is off." : foOpen() && !(ago != null && ago < 120) ? "Guard server is offline — auto-protect isn't checking." : null;
     OVA.lock = lockedNow ? "🔒 F&O is locked for today — a rule was hit. It unlocks next trading morning." : null;
   }
   ovAlert();

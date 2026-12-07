@@ -36,9 +36,22 @@ Deno.test("duplicate, bad OHLC and off-session candles", () => {
   const bad = structuredClone(c15);
   bad.splice(3, 0, { ...bad[3] });
   bad[10].h = bad[10].l - 1;
-  bad.push({ ...bad[bad.length - 1], t: `${DAY}T15:30:00+05:30` });
+  bad.push({ ...bad[bad.length - 1], t: `${DAY}T15:45:00+05:30` });
   const r = buildDayReport(DAY, c1, bad, daily);
   ok(["15m_duplicate", "15m_bad_ohlc", "15m_off_session"].every((c) => codes(r).has(c)));
+});
+
+Deno.test("closing auction candles (from 7 Dec 2026) are kept and not flagged", () => {
+  const { c1, c15, daily } = makeDay(DAY);
+  const last1 = c1[c1.length - 1];
+  const auc1 = ["15:30", "15:31", "15:32", "15:33", "15:34", "15:35", "15:36", "15:37", "15:38"].map((m) => ({ ...last1, t: `${DAY}T${m}:00+05:30`, o: last1.c, h: last1.c, l: last1.c }));
+  const last15 = c15[c15.length - 1];
+  const auc15 = { ...last15, t: `${DAY}T15:30:00+05:30`, o: last1.c, h: last1.c, l: last1.c, c: last1.c };
+  const r = buildDayReport(DAY, [...c1, ...auc1], [...c15, auc15], daily);
+  ok(!codes(r).has("1m_off_session") && !codes(r).has("15m_off_session"));
+  ok(r.counts["1m_expected"] === 375 && r.counts["15m_expected"] === 25);
+  const late = buildDayReport(DAY, [...c1, { ...last1, t: `${DAY}T15:40:00+05:30` }], c15, daily);
+  ok(codes(late).has("1m_off_session"));
 });
 
 Deno.test("feed mismatches are warnings", () => {
