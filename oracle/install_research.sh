@@ -13,7 +13,7 @@ sudo apt-get install -y python3 python3-venv
 sudo git -C "$APP" pull --ff-only
 sudo mkdir -p /opt/nifty-research
 [ -x "$VENV/bin/python" ] || sudo python3 -m venv "$VENV"
-sudo "$VENV/bin/pip" install -q --upgrade pip "telethon==1.42.0"
+sudo "$VENV/bin/pip" install -q --upgrade pip "telethon==1.42.0" "qrcode==8.0"
 sudo -u nifty-guard mkdir -p "$STATE/research" && sudo chmod 700 "$STATE/research"
 
 sudo tee /etc/systemd/system/nifty-research.service >/dev/null <<EOF

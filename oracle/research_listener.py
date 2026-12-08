@@ -6,6 +6,8 @@ It watches ONE channel (Angel One research), forwards index-option messages (new
 
   One-time login (as the service user; Telegram sends the code to your phone):
     sudo -u nifty-guard /opt/nifty-research/venv/bin/python /opt/nifty-signals/oracle/research_listener.py --login
+  If the login code never arrives, log in by QR instead (scan it in the Telegram app: Settings → Devices →
+  Link Desktop Device):  ... research_listener.py --login --qr
   Normal run: systemd service `nifty-research` (see install_research.sh).
 
 Secrets stay on this server: the Telegram session file and API hash live in /var/lib/nifty-guard/research (mode 600).
@@ -56,13 +58,34 @@ async def flush_spool():
 def msg_body(event, m):
     return {"event": event, "msg_id": m.id, "date": m.date.isoformat(), "text": m.message or ""}
 
+async def qr_login(client):
+    """Log in by scanning a QR code with the Telegram app (no SMS / in-app code needed)."""
+    from telethon.errors import SessionPasswordNeededError
+    await client.connect()
+    if await client.is_user_authorized(): return
+    qr = await client.qr_login()
+    while True:
+        print("\nOn your phone: Telegram → Settings → Devices → Link Desktop Device, then scan this:\n")
+        try:
+            import qrcode
+            q = qrcode.QRCode(border=2); q.add_data(qr.url); q.print_ascii(invert=True)
+        except ImportError:
+            print(qr.url, "\n(install 'qrcode' in the venv to see a scannable picture)")
+        try:
+            await qr.wait(timeout=60); return
+        except asyncio.TimeoutError:
+            print("QR expired — here is a fresh one."); await qr.recreate()
+        except SessionPasswordNeededError:
+            await client.sign_in(password=getpass.getpass("2-step verification password (hidden): ")); return
+
 async def login():
     os.makedirs(DIR, mode=0o700, exist_ok=True)
     print("Create an app at https://my.telegram.org → API development tools (any name). Then:")
     api_id = int(input("api_id: ").strip())
     api_hash = getpass.getpass("api_hash (hidden): ").strip()
     client = TelegramClient(SESSION, api_id, api_hash)
-    await client.start()  # asks for your phone number, the login code and your 2-step password if set
+    if "--qr" in sys.argv: await qr_login(client)
+    else: await client.start()  # asks for your phone number, the login code and your 2-step password if set
     chans = [d for d in await client.get_dialogs() if d.is_channel]
     for i, d in enumerate(chans): print(f"{i:3}  {d.name}")
     pick = chans[int(input("Number of the Angel One research channel: ").strip())]
