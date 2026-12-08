@@ -65,7 +65,7 @@ jobs:
           [ -n "$SUPABASE_ACCESS_TOKEN" ] || { echo "Add the SUPABASE_ACCESS_TOKEN repository secret first."; exit 1; }
           for f in ${{ steps.pick.outputs.list }}; do
             echo "::group::deploy $f"
-            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api --yes
             echo "::endgroup::"
           done
 
