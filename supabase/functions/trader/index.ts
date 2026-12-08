@@ -222,6 +222,17 @@ async function researchContract(c: { underlying: string; expiry: string; opt: st
   return x ? { instrument_key: String(x.instrument_key), symbol: String(x.trading_symbol ?? ""), lot_size: Number(x.lot_size) } : null;
 }
 
+/** Contract lookup result for a row: found → WAITING; Upstox says no such contract → REVIEW; lookup failed (e.g. before the
+ *  morning Upstox login) → stays WAITING without a key and the guard tick retries it. */
+async function researchLookup(c: { underlying: string; expiry: string; opt: string; strike: number }): Promise<Record<string, unknown>> {
+  try {
+    const k = await researchContract(c);
+    return k ? { ...k, status: "WAITING", note: null } : { status: "REVIEW", note: "contract not found on Upstox" };
+  } catch (e) {
+    return { instrument_key: null, status: "WAITING", note: `contract lookup waiting for Upstox (${(e as Error).message.slice(0, 80)})` };
+  }
+}
+
 const toBars = (raw: any[][]) => raw.map((x) => ({ t: String(x[0]), o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +(x[5] ?? 0), oi: +(x[6] ?? 0) }))
   .sort((a, b) => a.t.localeCompare(b.t));
 
@@ -267,7 +278,8 @@ async function researchRescore(row: Record<string, any>, now: Date, bars?: Bar[]
   const patch: Record<string, unknown> = { sim, status, updated_at: now.toISOString() };
   if (sim.entry === "FILLED" && !row.entry_alerted) {
     patch.entry_alerted = true;
-    await telegram(entryMessage({ underlying: row.underlying, expiry: String(row.expiry), opt: row.opt_type, strike: +row.strike,
+    // only a fresh fill is announced; calls replayed from history (listener catch-up) are scored silently
+    if (now.getTime() - Date.parse(sim.fill!.at) < 15 * 60_000) await telegram(entryMessage({ underlying: row.underlying, expiry: String(row.expiry), opt: row.opt_type, strike: +row.strike,
       entry_lo: +row.entry_lo, entry_hi: +row.entry_hi, target: +row.target, sl: +row.sl }, sim));
   }
   await db.from("research_calls").update(patch).eq("id", row.id);
@@ -281,6 +293,12 @@ async function researchTick(now = new Date()) {
   const cache = new Map<string, Bar[]>(); // one candle fetch per contract per tick
   for (const row of rows) {
     try {
+      if (!row.instrument_key) { // lookup failed earlier (no Upstox login yet): retry now
+        const patch = await researchLookup({ underlying: row.underlying, expiry: String(row.expiry), opt: row.opt_type, strike: Number(row.strike) });
+        const { data: upd } = await db.from("research_calls").update({ ...patch, updated_at: now.toISOString() }).eq("id", row.id).select("*").single();
+        if (!upd?.instrument_key) continue;
+        Object.assign(row, upd);
+      }
       const k = `${row.instrument_key}|${ist(new Date(row.posted_at)).date}`;
       if (!cache.has(k)) cache.set(k, await researchBars(row.instrument_key, row.symbol, ist(new Date(row.posted_at)).date, now));
       await researchRescore(row, now, cache.get(k));
@@ -325,8 +343,7 @@ async function researchIn(body: Record<string, any>) {
     let extra: Record<string, unknown> = {};
     if (c.side !== "BUY") extra = { status: "REVIEW", note: "Sell calls are not paper-traded" };
     else {
-      const k = await researchContract(c).catch(() => null);
-      extra = k ? { ...k, status: "WAITING", note: null } : { status: "REVIEW", note: "contract not found on Upstox" };
+      extra = await researchLookup(c);
     }
     const { data: row, error } = await db.from("research_calls").upsert({ ...base, ...extra }, { onConflict: "msg_id" }).select("*").single();
     if (error) throw new Error(error.message);
