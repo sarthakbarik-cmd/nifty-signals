@@ -338,6 +338,9 @@ async function researchIn(body: Record<string, any>) {
 
   if (p.kind === "CALL") {
     const c = p as RCall;
+    // owner (8 Dec 2026): track only calls received live from the tracking start; older ones (listener catch-up) are stored, not traded
+    const since = (await cfg<{ at: string }>("research_since"))?.at;
+    if (since && postedAt.getTime() < Date.parse(since) && !prev?.call_id) return { ok: true, skipped: "before tracking start" };
     const base = { msg_id: msgId, posted_at: postedAt.toISOString(), side: c.side, underlying: c.underlying, expiry: c.expiry, opt_type: c.opt,
       strike: c.strike, entry_lo: c.entry_lo, entry_hi: c.entry_hi, target: c.target, sl: c.sl, est_pct: c.est_pct, edited: !!prev, updated_at: now.toISOString() };
     let extra: Record<string, unknown> = {};
