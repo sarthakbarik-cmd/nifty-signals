@@ -1,0 +1,79 @@
+# Deploys Supabase Edge Functions after the tests pass.
+#  · Automatic (push to main): only `trader` and `api` — redeployed when their own folder or _shared/ changes.
+#    The other functions (backtests, callbacks, sigdesk…) are deployed only on purpose, from "Run workflow".
+#  · Manual: Actions → Deploy Supabase functions → Run workflow → names separated by spaces (e.g. "trader api").
+# Needs one repository secret: SUPABASE_ACCESS_TOKEN (Supabase → Account → Access tokens). All functions use
+# --no-verify-jwt because each one checks the caller itself (owner sign-in, scheduler secret or paired server).
+name: Deploy Supabase functions
+
+on:
+  push:
+    branches: [main]
+    paths: ["supabase/functions/**", "supabase/tests/**", ".github/workflows/deploy-functions.yml"]
+  workflow_dispatch:
+    inputs:
+      functions:
+        description: "Functions to deploy (space separated)"
+        required: true
+        default: "trader api"
+
+concurrency: { group: deploy-functions, cancel-in-progress: false }
+permissions: { contents: read }
+
+env:
+  PROJECT_REF: ukqwwlxerebcnhpqhmkm
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+
+      - uses: denoland/setup-deno@v2
+        with: { deno-version: v2.x }
+
+      - name: Tests
+        working-directory: supabase/tests
+        run: deno test -q -A
+
+      - name: Pick functions
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            list="${{ github.event.inputs.functions }}"
+          else
+            changed=$(git diff --name-only HEAD~1 HEAD -- supabase/functions || true)
+            list=""
+            for f in trader api; do
+              if echo "$changed" | grep -qE "^supabase/functions/($f|_shared)/"; then list="$list $f"; fi
+            done
+          fi
+          for f in $list; do [ -d "supabase/functions/$f" ] || { echo "unknown function: $f"; exit 1; }; done
+          echo "list=$(echo $list)" >> "$GITHUB_OUTPUT"
+          echo "Will deploy: ${list:-nothing}"
+
+      - uses: supabase/setup-cli@v1
+        if: steps.pick.outputs.list != ''
+        with: { version: latest }
+
+      - name: Deploy
+        if: steps.pick.outputs.list != ''
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          [ -n "$SUPABASE_ACCESS_TOKEN" ] || { echo "Add the SUPABASE_ACCESS_TOKEN repository secret first."; exit 1; }
+          for f in ${{ steps.pick.outputs.list }}; do
+            echo "::group::deploy $f"
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+            echo "::endgroup::"
+          done
+
+      - name: Smoke test
+        if: steps.pick.outputs.list != ''
+        run: |
+          for f in ${{ steps.pick.outputs.list }}; do
+            out=$(curl -s -X POST "https://$PROJECT_REF.supabase.co/functions/v1/$f" -H 'Content-Type: application/json' -d '{"action":"status"}')
+            echo "$f → $out"
+            echo "$out" | grep -qiE 'not signed in|error|ok' || { echo "unexpected reply from $f"; exit 1; }
+          done
