@@ -7,7 +7,7 @@ order/GTT endpoint appears in the code.
 | Part | Where it runs |
 |---|---|
 | Database (candles, levels, logs, settings) | Supabase Postgres, project `nifty-signals` (Mumbai, `ap-south-1`) |
-| Scheduled jobs (09:20, 15:45 IST, Mon–Fri) | Supabase `pg_cron` → Edge Function `api` |
+| Scheduled jobs (08:30–16:00 IST, Mon–Fri) | Supabase `pg_cron` → Edge Function `api` |
 | Upstox login redirect | Edge Function `upstox-callback` |
 | Dashboard | Static site in `docs/`, served by GitHub Pages |
 | Secrets (Upstox key/secret, Telegram) | Supabase Edge Function secrets (never in code or the database) |
@@ -16,7 +16,7 @@ order/GTT endpoint appears in the code.
 - Rules exactly as approved in `PHASE3_RULES.md`; engine in `supabase/functions/_shared/strategy.ts`, scan in `scan.ts`.
 - `candle_scan` runs after every 15-min close (09:31 … 15:16 IST). Each decision is logged with its reason;
   setups are stored in `signals` (PENDING → TRIGGERED / CANCELLED, or SKIPPED with reason) and sent to Telegram.
-- Daily: 08:45 approval request → tap Approve; 09:20 plan; 15-min scans; 15:45 data check + next day's levels.
+- Daily (Telegram): 08:30 Upstox approval request → tap Approve; 08:45 pre-market (yesterday, VIX, sectors, GIFT Nifty → expected bias, levels, FII); 09:05 reminder if not approved; 09:09 pre-open (opening price, gap); 09:20 plan (the bias that decides signals); 15-min scans; 15:45 data check (alerts only on problems); 16:00 post-market (close, VIX, sectors, scorecard, your day, next day's levels).
 
 ## Layout
 ```
