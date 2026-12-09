@@ -70,8 +70,9 @@ Deno.test("live filter: PDH/PDL + candle only, 10:00–13:45 closes, with the 09
   eq(liveFilter(sigs, null), []);
   eq(liveFilter(sigs, "DOWN").map((s) => `${s.setup} ${s.dir}`), ["CANDLE SHORT"]);
   const t = alertText(sigs[0], { strike: 26000, type: "CE", ltp: 98.5, practice: true });
-  ok(t.startsWith("🔒 Real account locked — PRACTICE ONLY\n🟢 PDH BREAKOUT · NIFTY ↑ · 10:00 candle"));
-  ok(t.includes("Close 26,010 above PDH 26,000") && t.includes("Idea: 26,000 CE ≈ ₹98.5 · invalid below 25,980") && t.includes("backtest 50% of 72"));
+  ok(t.startsWith("🟢 NIFTY ↑ PDH BREAKOUT · 26,000 CE ≈ ₹98.5 · 10:00 · PRACTICE\n"), t);
+  ok(t.includes("Close 26,010 above PDH 26,000") && t.includes("Invalid below 25,980 · track +30 / −20 pts") && t.includes("Record: backtest 50% of 72"));
+  ok(t.endsWith("🔒 Real account locked — practice only"));
 });
 
 Deno.test("option tracking: open of the signal minute → close of the exit minute", async () => {

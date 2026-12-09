@@ -120,6 +120,17 @@ export class UpstoxClient {
     return (await this.get("/v2/option/chain", true, { instrument_key: key, expiry_date: expiry })).data ?? [];
   }
 
+  /** Full market quotes for up to 500 keys, keyed by instrument key ("NSE_INDEX|Nifty 50"). Read-only. */
+  async quotes(keys: string[]): Promise<Record<string, { last: number; chg: number; ohlc?: { open: number; high: number; low: number; close: number }; ts?: string }>> {
+    const body = await this.get(`/v2/market-quote/quotes?instrument_key=${keys.map(enc).join(",")}`);
+    const out: Record<string, { last: number; chg: number; ohlc?: any; ts?: string }> = {};
+    for (const v of Object.values(body.data ?? {}) as Record<string, any>[]) {
+      const k = String(v.instrument_token ?? "");
+      if (k && Number.isFinite(Number(v.last_price))) out[k] = { last: Number(v.last_price), chg: Number(v.net_change ?? 0), ohlc: v.ohlc, ts: v.timestamp ?? v.last_trade_time };
+    }
+    return out;
+  }
+
   async marketHolidays(): Promise<any[]> {
     return (await this.get("/v2/market/holidays", Boolean(this.accessToken))).data ?? [];
   }

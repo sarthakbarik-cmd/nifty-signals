@@ -150,7 +150,8 @@ export function callStatus(sim: Sim): "WAITING" | "NOT_FILLED" | "OPEN" | "CLOSE
 export function entryMessage(c: { underlying: string; expiry: string; opt: string; strike: number; entry_lo: number; entry_hi: number; target: number; sl: number }, sim: Sim) {
   const d = new Date(c.expiry + "T00:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" });
   const f = sim.fill!;
-  return `📥 Research call ENTERED (paper): ${c.underlying} ${d} ${c.strike} ${c.opt} @ ₹${f.price} at ${istHm(f.at)}` +
-    ` · range ₹${c.entry_lo}–${c.entry_hi}${f.slip_pct > 0 ? ` (+${f.slip_pct}%)` : f.below_range ? " (below range)" : ""}` +
-    ` · target ₹${c.target} · SL ₹${c.sl}. Paper only — no real order.`;
+  // Layout 9 Dec 2026: the first line says everything.
+  return `📥 PAPER ENTRY · ${c.underlying} ${d} ${c.strike} ${c.opt} @ ₹${f.price} · ${istHm(f.at)}\n` +
+    `Range ₹${c.entry_lo}–${c.entry_hi}${f.slip_pct > 0 ? ` (paid +${f.slip_pct}%)` : f.below_range ? " (below range)" : ""} · Target ₹${c.target} · SL ₹${c.sl}\n` +
+    `Research call · paper only, no real order`;
 }

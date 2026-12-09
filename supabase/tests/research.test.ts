@@ -83,7 +83,7 @@ Deno.test("target, SL, book profit and intraday variants", () => {
   eq(s.b!.pnl_lot, lotPnl(298, 490, 30)); ok(s.b!.pnl_lot! < (490 - 298) * 30, "charges deducted");
   eq(s.mfe_pct, Math.round((495 / 298 - 1) * 10000) / 100);
   eq(callStatus(s), "CLOSED");
-  ok(entryMessage({ underlying: "BANKNIFTY", expiry: "2026-12-29", opt: "CE", strike: 66500, entry_lo: 292, entry_hi: 300, target: 490, sl: 170 }, s).includes("@ ₹298 at 10:04"));
+  ok(entryMessage({ underlying: "BANKNIFTY", expiry: "2026-12-29", opt: "CE", strike: 66500, entry_lo: 292, entry_hi: 300, target: 490, sl: 170 }, s).startsWith("📥 PAPER ENTRY · BANKNIFTY 29 Dec 66500 CE @ ₹298 · 10:04\n"));
 });
 
 Deno.test("conservative: target and SL in one minute = SL; gap below SL exits at the open", () => {

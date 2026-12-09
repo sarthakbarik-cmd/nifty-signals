@@ -185,14 +185,15 @@ export function dayNote(date: string, sigs: Signal[], morning: "UP" | "DOWN" | n
 export const BACKTEST_RECORD: Record<Setup, string> = { PDHL: "backtest 50% of 72", CANDLE: "backtest 45% of 98", ORB: "dropped" };
 const F = (x: number) => Math.round(x).toLocaleString("en-IN");
 export function alertText(s: Signal, o: { strike?: number | null; type?: string | null; ltp?: number | null; practice?: boolean; record?: string }): string {
+  // Layout 9 Dec 2026: everything that matters on the first line (the phone's notification preview shows only that).
   const up = s.dir === "LONG", arrow = up ? "↑" : "↓";
-  const head = `${up ? "🟢" : "🔴"} ${s.kind.toUpperCase()} · NIFTY ${arrow} · ${s.time} candle`;
+  const opt = o.strike ? ` · ${F(o.strike)} ${o.type}${o.ltp ? ` ≈ ₹${o.ltp}` : ""}` : "";
+  const head = `${up ? "🟢" : "🔴"} NIFTY ${arrow} ${s.kind.toUpperCase()}${opt} · ${s.time}${o.practice ? " · PRACTICE" : ""}`;
   const why = s.setup === "PDHL"
     ? `Close ${F(s.close)} ${up ? "above" : "below"} ${s.level} ${F(s.level_price)}`
     : `${s.kind} at ${s.level} ${F(s.level_price)} · close ${F(s.close)}`;
-  const idea = o.strike ? `Idea: ${F(o.strike)} ${o.type}${o.ltp ? ` ≈ ₹${o.ltp}` : ""} · invalid ${up ? "below" : "above"} ${F(s.invalid)}` : `Invalid ${up ? "below" : "above"} ${F(s.invalid)}`;
-  return [o.practice ? "🔒 Real account locked — PRACTICE ONLY" : "", head, `${why} · with trend + 09:20 bias`, idea,
-    `Track: +30 / −20 pts · ${o.record ?? BACKTEST_RECORD[s.setup]}`].filter(Boolean).join("\n");
+  return [head, `${why} · with trend + 09:20 bias`, `Invalid ${up ? "below" : "above"} ${F(s.invalid)} · track +30 / −20 pts`,
+    `Record: ${o.record ?? BACKTEST_RECORD[s.setup]}`, o.practice ? "🔒 Real account locked — practice only" : ""].filter(Boolean).join("\n");
 }
 /** ATM option result for a tracked alert: bought at the open of the signal minute, sold at the close of the exit minute (or 15:14). */
 export function trackOption(optC1: Candle[], s: Signal, exitTime: string): { entry: number; exit: number } | null {
