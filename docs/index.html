@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
   <script>try { const t = localStorage.getItem("nd-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <link rel="stylesheet" href="style.css?v=20261210b" />
+  <link rel="stylesheet" href="style.css?v=20261210c" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -227,6 +227,7 @@
           <div class="seg wide" id="jr-range"><button data-r="month" class="on">This month</button><button data-r="last">Last month</button><button data-r="all">All</button></div>
           <div id="jr-kpis" class="kpis"></div>
           <section class="card"><div id="jr-days"><p class="hint">Loading…</p></div></section>
+          <section class="card hidden" id="jr-mcx-card"><h3>Commodity (MCX)</h3><p class="hint">Tracked separately — not part of the F&amp;O rules. Locks together with F&amp;O. Saved at 23:58.</p><div id="jr-mcx"></div></section>
         </div>
 
         <!-- Reports: Signal Desk + Trend Rider (paper) -->
@@ -370,7 +371,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js?v=20261210b"></script>
-  <script type="module" src="app.js?v=20261210b"></script>
+  <script src="config.js?v=20261210c"></script>
+  <script type="module" src="app.js?v=20261210c"></script>
 </body>
 </html>

@@ -1456,12 +1456,13 @@ const hm = (s) => (s ? String(s).slice(11, 16) : "");
 async function loadJournal() {
   const today = istToday(), m0 = today.slice(0, 8) + "01", lm0 = shiftDate(m0, -1).slice(0, 8) + "01";
   const [from, to] = JR.range === "month" ? [m0, today] : JR.range === "last" ? [lm0, shiftDate(m0, -1)] : ["2000-01-01", today];
-  let days, trades, orders;
+  let days, trades, orders, mcx;
   try {
-    [days, trades, orders] = await Promise.all([
+    [days, trades, orders, mcx] = await Promise.all([
       rows(sb.from("real_days").select("*").gte("date", from).lte("date", to).order("date", { ascending: false })),
       rows(sb.from("real_trades").select("*").gte("date", from).lte("date", to).order("date").order("seq")),
       rows(sb.from("real_orders").select("date,order_id,placed_at,symbol,txn,order_type,qty,filled_qty,price,trigger_price,avg_price,status,history").gte("date", from).lte("date", to).order("placed_at")),
+      rows(sb.from("mcx_trades").select("*").gte("date", from).lte("date", to).order("date", { ascending: false }).order("seq")).catch(() => []),
     ]);
   } catch (e) { $("jr-days").innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
   const by = (l) => { const m = new Map(); for (const x of l) m.set(x.date, [...(m.get(x.date) ?? []), x]); return m; };
@@ -1491,6 +1492,16 @@ async function loadJournal() {
             <div class="r"><span class="pill ${/complete/i.test(o.status ?? "") ? "ok" : /reject|cancel/i.test(o.status ?? "") ? "" : "warn"}">${esc(o.status ?? "")}</span></div></div>`).join("")}</details>` : ""}
       </div>`; }).join("") : `<p class="hint">No saved trading days in this period.</p>`;
   document.querySelectorAll("#jr-days .day-row").forEach((b) => (b.onclick = () => $(`jd-${b.dataset.jd}`).classList.toggle("hidden")));
+  // commodity (MCX), owner 10 Dec 2026: shown apart from the F&O days — it isn't part of the money rules
+  $("jr-mcx-card").classList.toggle("hidden", !mcx.length);
+  if (mcx.length) {
+    const mc = mcx.filter((t) => t.pnl != null), mt = mc.reduce((a, t) => a + t.pnl, 0), mw = mc.filter((t) => t.pnl > 0).length;
+    const mnm = (s) => esc(String(s ?? "").replace(/^([A-Z]+?)(\d{2})([A-Z]{3})(\d+)(CE|PE)$/, (_, u, _y, m, k, o) => `${u === "NATURALGAS" ? "NATURAL GAS" : u === "CRUDEOIL" ? "CRUDE" : u} ${m[0]}${m.slice(1).toLowerCase()} ${k} ${o}`));
+    $("jr-mcx").innerHTML = `<div class="hint"><b class="${mt >= 0 ? "up" : "down"}">${rs(mt)}</b> gross · ${mcx.length} trade${mcx.length === 1 ? "" : "s"} · ${mw} won / ${mc.length - mw} lost</div>` +
+      mcx.map((t) => `<div class="ord"><span class="tm">${esc(new Date(t.date + "T12:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" }))}</span><div><div class="t">${mnm(t.symbol)} · ${t.lots ?? ""} lot${t.lots === 1 ? "" : "s"}</div>
+        <div class="m">${num(t.entry_price)} → ${t.exit_price != null ? num(t.exit_price) : "open"}${t.entry_at ? ` · in ${hm(t.entry_at)}` : ""}${t.exit_at ? ` · out ${hm(t.exit_at)}` : ""}</div></div>
+        <div class="r"><b class="${(t.pnl ?? 0) >= 0 ? "up" : "down"}">${t.pnl != null ? rs(t.pnl) : "–"}</b></div></div>`).join("");
+  }
 }
 
 // Account → Reports → Research: Angel One index-option calls, paper-tracked by the server (read-only here)

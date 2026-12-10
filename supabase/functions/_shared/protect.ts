@@ -51,6 +51,11 @@ export interface UpPos { instrument_token: string; quantity: number; pnl: number
 export type Action = { type: "EXIT_ALL" } | { type: "EXIT"; keys: string[] };
 
 export const isFo = (k: string) => k.startsWith("NSE_FO|") || k.startsWith("BSE_FO|");
+/** MCX commodity options/futures (owner 10 Dec 2026: journal only; the guard's money rules stay NSE/BSE). */
+export const isMcx = (k: string) => k.startsWith("MCX_FO|");
+/** Units per lot for MCX contracts (Upstox reports MCX quantities in lots). Longest prefix first; null = unknown. */
+const MCX_UNITS: [string, number][] = [["CRUDEOILM", 10], ["CRUDEOIL", 100], ["NATGASMINI", 250], ["NATURALGAS", 1250]];
+export const mcxUnits = (symbol: string) => MCX_UNITS.find(([p]) => symbol.toUpperCase().startsWith(p))?.[1] ?? null;
 /** Profit floor for a given best-of-day P&L (only meaningful once the target was reached). */
 export const floorFor = (peak: number, cfg: ProtectCfg = PROTECT_DEFAULTS) => Math.max(cfg.floor, Math.round(cfg.floor_pct * peak));
 
@@ -158,14 +163,14 @@ export interface RoundTrip {
   entry_at: string; exit_at: string | null; entry_price: number; exit_price: number | null; pnl: number | null; status: "CLOSED" | "OPEN";
 }
 /** Today's fills → round-trip trades (a trade opens from flat and ends back at flat; a flip closes one and opens the next). Gross P&L. */
-export function buildTrades(fills: Fill[]): RoundTrip[] {
+export function buildTrades(fills: Fill[], only: (k: string) => boolean = isFo): RoundTrip[] {
   type S = { net: number; side: "LONG" | "SHORT"; inQ: number; inV: number; outQ: number; outV: number; at: string; sym: string };
   const st = new Map<string, S>(), out: Omit<RoundTrip, "seq">[] = [];
   const r2 = (x: number) => Math.round(x * 100) / 100;
   const close = (k: string, s: S, at: string | null, open: boolean) => out.push({ instrument_token: k, symbol: s.sym, side: s.side, qty: s.inQ, entry_at: s.at,
     exit_at: open ? null : at, entry_price: r2(s.inV / s.inQ), exit_price: s.outQ ? r2(s.outV / s.outQ) : null,
     pnl: open ? null : Math.round(s.side === "LONG" ? s.outV - s.inV : s.inV - s.outV), status: open ? "OPEN" : "CLOSED" });
-  for (const f of [...fills].filter((x) => isFo(String(x.instrument_token))).sort((a, b) => String(a.time ?? "").localeCompare(String(b.time ?? "")))) {
+  for (const f of [...fills].filter((x) => only(String(x.instrument_token))).sort((a, b) => String(a.time ?? "").localeCompare(String(b.time ?? "")))) {
     const k = String(f.instrument_token), px = Number(f.price) || 0, at = String(f.time ?? "");
     let q = (String(f.transaction_type).toUpperCase() === "BUY" ? 1 : -1) * Math.abs(Number(f.quantity));
     while (q !== 0) {
@@ -180,4 +185,16 @@ export function buildTrades(fills: Fill[]): RoundTrip[] {
   }
   for (const [k, s] of st) if (s.net !== 0) close(k, s, null, true);
   return out.sort((a, b) => a.entry_at.localeCompare(b.entry_at)).map((t, i) => ({ seq: i + 1, ...t }));
+}
+
+export function mcxTrades(raw: Record<string, any>[]) {
+  const fills: Fill[] = raw.filter((f) => isMcx(String(f.instrument_token ?? ""))).map((f) => {
+    const sym = String(f.trading_symbol ?? f.tradingsymbol ?? ""), u = mcxUnits(sym);
+    return { instrument_token: String(f.instrument_token), transaction_type: String(f.transaction_type), quantity: Number(f.quantity) * (u ?? 1),
+      time: String(f.order_timestamp ?? f.exchange_timestamp ?? ""), price: Number(f.average_price), symbol: sym };
+  });
+  return buildTrades(fills, isMcx).map((t) => {
+    const u = mcxUnits(t.symbol);
+    return { ...t, lots: u ? t.qty / u : null, pnl: u ? t.pnl : null, note: u ? null : "lot size unknown" };
+  });
 }
