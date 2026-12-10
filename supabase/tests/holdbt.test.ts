@@ -35,7 +35,15 @@ Deno.test("Plan T: 1 lot, trail only", () => {
 });
 
 Deno.test("summary: streaks, drawdown, halves", () => {
-  const mk = (date: string, pnl: number) => ({ date, r: { entry: 200, legs: [{ exit: 0, at: "", why: "TIME" as const }], pnl } });
+  const mk = (date: string, pnl: number) => ({ date, r: { entry: 200, legs: [{ exit: 0, at: "", why: "TIME" as const }], pnl, mae: 0 } });
   const s = summarise("x", [mk("2026-01-01", 1000), mk("2026-02-01", -500), mk("2026-03-01", -700), mk("2026-07-01", 2000)], "2026-06-01");
   eq([s.days, s.won, s.total, s.max_loss_streak, s.max_drawdown, s.h1, s.h2, s.best, s.worst], [4, 2, 1800, 2, 1200, -200, 2000, 2000, -700]);
+});
+
+Deno.test("Plan X: no stop, +50 target, deepest dip before it recorded", () => {
+  const r = simulateHold(B([[249.5, 255, 150, 160], [160, 301, 158, 300]]), { plan: "X", sl: 0, pts: 50 })!;
+  eq(r.legs, [{ exit: 300, at: "09:22", why: "TARGET" }]);
+  eq(r.mae, 100);
+  const t = simulateHold(B([[249.5, 260, 120, 130], [130, 140, 110, 115]]), { plan: "X", sl: 0, pts: 50 })!;
+  eq([t.legs[0].why, t.legs[0].exit, t.mae], ["TIME", 114.5, 140]);
 });

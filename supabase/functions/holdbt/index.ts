@@ -46,7 +46,20 @@ export const GRID: HoldCfg[] = [
   ...[0.15, 0.2, 0.25].flatMap((sl) => [0.15, 0.2, 0.3].map((tgt) => ({ plan: "B" as const, sl, tgt }))),
   ...[0.2, 0.25].flatMap((sl) => [0.2, 0.3].map((tgt) => ({ plan: "T" as const, sl, tgt }))),
 ];
-const nameOf = (c: HoldCfg) => `${c.plan} SL${Math.round(c.sl * 100)}%${c.tgt ? ` T+${Math.round(c.tgt * 100)}%` : ""}`;
+const nameOf = (c: HoldCfg) => c.plan === "X" ? `X target +₹${c.pts} no stop` : `${c.plan} SL${Math.round(c.sl * 100)}%${c.tgt ? ` T+${Math.round(c.tgt * 100)}%` : ""}`;
+const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+/** Plan X extras: when targets come, how deep winners dipped first, and how big the no-target days' losses were. */
+function xStats(res: { r: HoldResult }[]) {
+  const hit = res.filter((x) => x.r.legs[0].why === "TARGET"), miss = res.filter((x) => x.r.legs[0].why !== "TARGET");
+  const at = (t: string) => hit.filter((x) => x.r.legs[0].at < t).length;
+  const dipped = Object.fromEntries([20, 30, 40, 50, 75, 100].map((p) => [`dip_${p}`, hit.filter((x) => x.r.mae >= p).length]));
+  const missDipped = Object.fromEntries([20, 30, 40, 50, 75, 100].map((p) => [`dip_${p}`, miss.filter((x) => x.r.mae >= p).length]));
+  const ml = miss.map((x) => x.r.pnl).sort((a, b) => a - b);
+  return { target_days: hit.length, target_pct: pct(hit.length, res.length), by_1000: at("10:00"), by_1100: at("11:00"), by_1300: at("13:00"),
+    winners_dipped_first: dipped, misses_dipped: missDipped, misses: miss.length, miss_total: ml.reduce((a, b) => a + b, 0),
+    miss_avg: ml.length ? Math.round(ml.reduce((a, b) => a + b, 0) / ml.length) : 0, miss_worst5: ml.slice(0, 5),
+    miss_over_5000: ml.filter((v) => v <= -5000).length, miss_positive: ml.filter((v) => v > 0).length };
+}
 
 Deno.serve(async (req) => {
   const store = new SupabaseStore();
@@ -102,7 +115,7 @@ Deno.serve(async (req) => {
         const sub = (f: (x: typeof res[number]) => boolean) => { const p = res.filter(f); return { n: p.length, total: p.reduce((a, x) => a + x.r.pnl, 0) }; };
         return { ...s, per_lot_avg: c.plan === "B" ? Math.round(s.avg / 2) : s.avg, lots: c.plan === "B" ? 2 : 1,
           stop_rs_per_lot: Math.round(s.avg_entry * c.sl * 65), CE: sub((x) => x.side === "CE"), PE: sub((x) => x.side === "PE"),
-          near_expiry: sub((x) => x.dte <= 2), far_expiry: sub((x) => x.dte > 2) };
+          near_expiry: sub((x) => x.dte <= 2), far_expiry: sub((x) => x.dte > 2), ...(c.plan === "X" ? { x: xStats(res) } : {}) };
       });
       await store.log("holdbt", "info", `holdbt sim: ${days.length} days, ${cfgs.length} variants`, { first: days[0].date, last: days.at(-1)!.date, split });
       return json({ days: days.length, first: days[0].date, last: days.at(-1)!.date, split, results: out });
