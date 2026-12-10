@@ -1,7 +1,7 @@
 // Nifty Desk service worker: caches ONLY the app's own files (page, styles, scripts, icons) so the home-screen app opens fast.
 // Network first: a new version is always picked up when online; the cache is just the offline fallback.
 // Prices, Supabase and Upstox requests (other origins) are never touched or cached.
-const CACHE = "nifty-desk-v6";
+const CACHE = "nifty-desk-v7";
 const SHELL = ["./", "index.html", "style.css", "app.js", "live.js", "config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {

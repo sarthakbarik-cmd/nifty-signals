@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
   <script>try { const t = localStorage.getItem("nd-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <link rel="stylesheet" href="style.css?v=20261207b" />
+  <link rel="stylesheet" href="style.css?v=20261210a" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -30,7 +30,6 @@
         <button id="btn-signin" class="primary" type="submit">Sign in</button>
       </form>
       <p id="signin-error" class="error"></p>
-      <p class="hint">Owner account only (created in Supabase → Authentication → Users).</p>
     </section>
   </main>
 
@@ -193,9 +192,6 @@
           <section class="card"><h3 class="mini">Your pattern</h3><div id="hist-pattern" class="pattern"></div></section>
           <details class="card fold"><summary><h2>Funds</h2><span class="sub-label">available · in use · charges</span></summary>
             <div id="p-kpis" class="kpis"></div>
-            <p class="hint">ⓘ No limits on the Practice Desk: ₹50,000 paper capital, SL and target optional, open trades close at 15:15.
-              Trail SL: at +1×SL the SL moves to entry, at +1.5×SL it locks +0.5×SL, then follows 1×SL below the high.
-              Charges follow Upstox's rates for index options (₹20 per order, STT 0.15% on the sell side, exchange 0.03553%, GST 18%, stamp 0.003% on buy); trades before 2 Dec used a flat ₹60.</p>
           </details>
         </div>
       </div>
@@ -217,17 +213,13 @@
             <section class="card">
               <div class="card-head"><h2>Today's discipline</h2><span id="g-status" class="pill">–</span></div>
               <div id="g-kpis" class="kpis"></div>
-              <p class="hint">When a rule hits, F&amp;O is locked with Upstox's Kill Switch once you have no open F&amp;O position, and unlocks automatically the next trading morning.</p>
             </section>
             <section class="card">
               <div class="card-head"><h2>Auto-protect</h2><button id="x-refresh" class="tool">Check now</button></div>
               <div id="x-up" class="kpis"></div>
-              <p class="hint">Your Oracle server (fixed IP) checks Upstox every 5 seconds. It can only <b>cancel pending F&amp;O orders and
-                exit existing F&amp;O positions</b> — it never opens a trade. Pairing: <a href="#" class="go-settings" data-sec="conn">Settings → Connection</a>.</p>
               <p id="x-msg" class="hint"></p>
             </section>
           </div>
-          <section class="card"><p id="g-rules-text" class="hint rules-line">Rules on your real Upstox trading account — change them in Settings → My rules.</p></section>
         </div>
 
         <!-- Journal: real account, read-only -->
@@ -235,7 +227,6 @@
           <div class="seg wide" id="jr-range"><button data-r="month" class="on">This month</button><button data-r="last">Last month</button><button data-r="all">All</button></div>
           <div id="jr-kpis" class="kpis"></div>
           <section class="card"><div id="jr-days"><p class="hint">Loading…</p></div></section>
-          <p class="hint">Saved every trading day at 15:50 from Upstox (after F&amp;O closes at 15:45). P&amp;L is gross (before charges). Tap a day for its trades and orders.</p>
         </div>
 
         <!-- Reports: Signal Desk + Trend Rider (paper) -->
@@ -246,7 +237,6 @@
               <div class="card-head"><h2>This month</h2><span class="sub-label">Nifty 15-min setups · +30 / −20 points</span></div>
               <div id="sd-month" class="kpis"></div>
               <div id="sd-kinds" class="hint"></div>
-              <p class="hint">Alerts come from candles closing 10:00–13:45, only with the 09:20 bias. Live status follows the Nifty feed; the final result is recorded at 15:33. Paper only.</p>
             </section>
             <section class="card">
               <div class="card-head"><h2>History</h2><select id="sd-filter" aria-label="Filter by setup"><option value="">All setups</option></select></div>
@@ -255,10 +245,7 @@
           </div>
           <div id="rp-rc" class="hidden">
             <section class="card">
-              <div class="card-head"><h2>Angel One research calls</h2><button id="btn-rc-refresh" class="tool">Refresh</button></div>
-              <p class="hint">Index-option calls from the research channel, paper-traded only — no order is ever placed. Entry must fill within
-                30 minutes of the call at up to 5% above the entry range; 1 lot, real charges. <b>A</b> follows every message (exits at Book Profit),
-                <b>B</b> holds to the call's target / stop-loss / expiry, <b>C</b> is B closed at 15:15 the same day.</p>
+              <div class="card-head"><h2>Research calls <span class="pill">PAPER</span></h2><button id="btn-rc-refresh" class="tool">Refresh</button></div>
               <div class="hint" id="rc-listener"></div>
               <div class="seg" id="rc-var"><button data-v="a">A · follow messages</button><button data-v="b" class="on">B · original call</button><button data-v="c">C · intraday</button></div>
               <div class="kpis" id="rc-kpis"></div>
@@ -268,15 +255,13 @@
           </div>
           <div id="rp-tr" class="hidden">
             <section class="card">
-              <div class="card-head"><h2>Trend Rider · paper performance</h2><button id="btn-res-refresh" class="tool">Refresh</button></div>
-              <p class="hint">Paper trades only — no orders are ever placed. Entry and exit use the option's real 1-minute
-                prices from Upstox (so time decay is included), 1 lot each, minus <span id="res-cost">₹60</span> costs per trade.</p>
+              <div class="card-head"><h2>Trend Rider <span class="pill">PAPER</span></h2><button id="btn-res-refresh" class="tool">Refresh</button></div>
               <div id="res-kpis" class="kpis"></div>
               <div id="res-trades"></div>
             </section>
             <details class="card fold">
               <summary><h2>Trend Rider setups</h2><span class="sub-label">pending · triggered · skipped</span></summary>
-              <div class="row-sb"><p class="hint">PENDING = waiting for the trigger during the next 15-min candle; SKIPPED = a rule blocked it (reason shown).</p><button id="btn-sig-refresh" class="tool">Refresh</button></div>
+              <div class="row-sb"><span></span><button id="btn-sig-refresh" class="tool">Refresh</button></div>
               <div id="signals"></div>
             </details>
           </div>
@@ -293,28 +278,19 @@
               <button id="btn-upstox">Login to Upstox</button>
             </div>
             <p id="upstox-request-msg" class="hint"></p>
-            <p class="hint">The Upstox login expires every day at 03:30 IST. At 08:45 on trading days an approval request is sent
-              to your Upstox app and WhatsApp automatically — just tap Approve. The Login button is the backup.</p>
             <h3>Guard server (Oracle, fixed IP)</h3>
-            <p class="hint">Checks Upstox every 5 seconds and carries out exits. It can only cancel pending F&amp;O orders and exit existing F&amp;O positions — it never opens a trade.</p>
             <div id="x-exec"></div>
             <p id="s-exec-msg" class="hint"></p>
           </details>
           <details class="card set" id="set-rules">
             <summary><b>My rules</b><span>loss cap · trades · profit floor · month</span></summary>
-            <p class="hint"><b>Tightening</b> a rule applies at once. <b>Loosening</b> it (or changing capital) waits until the 1st of next month —
-              so rules can't be relaxed in the heat of a losing day. Every change is sent to your Telegram.</p>
             <div id="rules-box"><p class="hint">Loading…</p></div>
             <div id="rules-pending"></div>
             <div class="row"><button id="btn-rules-save" class="primary" disabled>Save changes</button><button id="btn-rules-reset">Undo edits</button></div>
             <p id="rules-msg" class="hint"></p>
-            <h3>Fixed rules</h3>
-            <div id="rules-fixed" class="hint"></div>
           </details>
           <details class="card set" id="set-tg">
             <summary><b>Telegram</b><span>what reaches your phone</span></summary>
-            <p class="hint">Discipline alerts (50% / 80% of the cap, stops, locks) · Signal Desk alerts (max 5 a day) ·
-              Trend Rider setups · morning unlock with the day's rules · 15:50 day report · monthly report on the last trading day.</p>
             <div class="row"><button id="btn-tg-test">Send test message</button></div>
             <p id="tg-msg" class="hint"></p>
           </details>
@@ -340,26 +316,20 @@
             <summary><b>App</b><span>theme · reload · about</span></summary>
             <h3>Theme</h3>
             <div class="seg" id="theme-seg"><button data-theme="auto">Auto</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div>
-            <p class="hint">Auto follows the device's light / dark setting.</p>
             <h3>Reload</h3>
             <button id="btn-reload2">Reload newest version</button>
             <h3>About</h3>
-            <p class="hint">Nifty Desk · version <span id="app-ver"></span>.
-              On iPad / iPhone: Safari → Share → <b>Add to Home Screen</b> opens it full-screen like an app.</p>
+            <p class="hint">Nifty Desk · version <span id="app-ver"></span></p>
           </details>
           <details class="card set" id="set-backup">
             <summary><b>Backup</b><span>download .zip</span></summary>
-            <p class="hint">Everything that can't be rebuilt, as CSV files (open in Excel or Google Sheets): real-account journal (days + trades),
-              practice trades, Signal Desk alerts and your rules. Candles, levels and OI are not included — they can be fetched again from Upstox.
-              The file only goes to this device; save it to iCloud / Google Drive yourself.</p>
             <button id="btn-backup" class="primary">Download backup (.zip)</button>
             <p id="backup-msg" class="hint"></p>
           </details>
           <details class="card set" id="set-adv">
             <summary><b>Advanced</b><span>data sync · session check · activity log</span></summary>
             <h3>Data sync</h3>
-            <p class="hint">Fetch, store and check index candles (15-min, 1-min, daily) for a date range, and compute
-              each next day's levels. Max 62 days per run. Today is available after 15:31 IST.</p>
+            <p class="hint">Max 62 days per run · today after 15:31</p>
             <div class="row">
               <label>From <input type="date" id="bf-from" /></label>
               <label>To <input type="date" id="bf-to" /></label>
@@ -390,7 +360,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js?v=20261207b"></script>
-  <script type="module" src="app.js?v=20261207b"></script>
+  <script src="config.js?v=20261210a"></script>
+  <script type="module" src="app.js?v=20261210a"></script>
 </body>
 </html>

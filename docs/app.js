@@ -233,8 +233,7 @@ async function loadLevels(date) {
   currentLevels = lv;
   $("lv-date").value = lv?.date || date || istToday();
   if (!lv) {
-    $("levels").innerHTML = `<p class="hint">No levels stored for ${esc(date || "any day")} yet. They are computed at 15:45 from the day's candle,
-      or for every day you fetch on the Data tab.</p>`;
+    $("levels").innerHTML = `<p class="hint">No levels stored for ${esc(date || "any day")} yet.</p>`;
     $("lv-chart").innerHTML = ""; $("lv-legend").innerHTML = ""; $("chart-title").textContent = "Chart";
     return;
   }
@@ -613,7 +612,7 @@ async function loadSignals() {
   const box = $("signals");
   try {
     const list = await rows(sb.from("signals").select("*").order("date", { ascending: false }).order("id", { ascending: false }).limit(60));
-    if (!list.length) { box.innerHTML = `<p class="hint">No signals yet. The scan runs after every 15-min candle (09:31–15:16).</p>`; return; }
+    if (!list.length) { box.innerHTML = `<p class="hint">No signals yet.</p>`; return; }
     const tone = { PENDING: "warn", TRIGGERED: "ok", CANCELLED: "", SKIPPED: "", TARGET: "ok", SL: "err", TIME_EXIT: "" };
     box.innerHTML = `<div class="table-wrap"><table class="signals">
       <tr><th>Date · candle</th><th>Status</th><th>Trade</th><th>Trigger</th><th>SL</th><th>Target</th><th>R</th><th>Lots · risk</th></tr>
@@ -676,7 +675,7 @@ function sdCard(a) {
 }
 function sdPaint() {
   $("sd-today").innerHTML = SD.today.length ? `<div class="sd-cards">${SD.today.slice().reverse().map(sdCard).join("")}</div>`
-    : `<p class="hint">${marketOpen() ? "No alert yet today. The desk checks after every 15-min candle; alerts come from candles closing 10:00–13:45, only with the 09:20 bias." : "No alert today — market closed."}</p>`;
+    : `<p class="hint">${marketOpen() ? "No alert yet today." : "No alert today."}</p>`;
   document.querySelectorAll(".sd-practise").forEach((b) => (b.onclick = () => practiseAlert(SD.today.find((a) => a.id === +b.dataset.id))));
   $("sd-live").textContent = SD.today.some((a) => sdTrack(a).status === "RUNNING") ? `live · ${istHm()}` : "";
 }
@@ -725,7 +724,7 @@ async function sdMonth() {
       kpi("Sent · practice only", `${mon.filter((a) => a.sent).length} · ${mon.filter((a) => a.practice_only).length}`)].join("");
     const by = new Map();
     for (const a of done) { const k = by.get(a.kind) ?? { n: 0, hit: 0 }; k.n++; if (a.status === "HIT") k.hit++; by.set(a.kind, k); }
-    $("sd-kinds").textContent = by.size ? `By setup: ${[...by].map(([k, v]) => `${k} ${v.hit}/${v.n}`).join(" · ")} · break-even ≈ 40% hit` : "Break-even is about 40% hit (+30 / −20 points).";
+    $("sd-kinds").textContent = by.size ? `By setup: ${[...by].map(([k, v]) => `${k} ${v.hit}/${v.n}`).join(" · ")}` : "";
     const kinds = [...new Set(all.map((a) => a.kind))].sort(), cur = $("sd-filter").value;
     $("sd-filter").innerHTML = `<option value="">All setups</option>${kinds.map((k) => `<option ${k === cur ? "selected" : ""}>${esc(k)}</option>`).join("")}`;
     sdHistory();
@@ -740,7 +739,7 @@ function sdHistory() {
       <td><span class="pill ${sdTone[a.status] ?? ""}">${esc(a.status)}</span>${a.exit_time ? `<br><span class="hint">${esc(a.exit_time)}</span>` : ""}</td>
       <td class="${(a.pts ?? 0) >= 0 ? "up" : "down"}">${a.pts != null ? sdPts(a.pts) : "–"}</td>
       <td class="${(a.opt_pnl ?? 0) >= 0 ? "up" : "down"}">${a.opt_pnl != null ? rs(a.opt_pnl) : "–"}</td></tr>`).join("")}
-  </table></div>` : `<p class="hint">No earlier alerts${f ? " for this setup" : ""} yet — the Signal Desk went live on 2 Dec 2026.</p>`;
+  </table></div>` : `<p class="hint">No earlier alerts${f ? " for this setup" : ""}.</p>`;
 }
 $("sd-filter").onchange = sdHistory;
 $("btn-sd-refresh").onclick = () => { sdToday().catch((e) => ($("sd-today").innerHTML = `<p class="error">${esc(e.message)}</p>`)); sdMonth(); };
@@ -763,7 +762,7 @@ async function applyAlert() {
     feed.subscribe([a.option_key], "ltpc");
   }
   renderTicket();
-  $("p-msg").textContent = `📡 ${a.kind} ${sdArrow(a.dir)} · ${a.time} candle — NIFTY ${num(a.strike, 0)} ${a.option_type} chosen (alert price ₹${num(a.option_ltp)}). Set lots, SL and target if you want, then press Buy. Paper only.`;
+  $("p-msg").textContent = `📡 ${a.kind} ${sdArrow(a.dir)} · ${a.time} candle — NIFTY ${num(a.strike, 0)} ${a.option_type} chosen (alert price ₹${num(a.option_ltp)}).`;
   PC.key = null; // redraw the chart with the alert's lines
 }
 
@@ -776,7 +775,6 @@ async function loadResults() {
     const cfg = await rows(sb.from("app_config").select("value").eq("key", "settings"));
     const st = cfg[0]?.value ?? {};
     const start = st.paper_start ?? "2000-01-01";
-    $("res-cost").textContent = `₹${st.cost_per_trade ?? 60}`;
     const trades = await rows(sb.from("signals").select("*").in("status", CLOSED).gte("date", start)
       .order("date", { ascending: true }).order("id", { ascending: true }));
     let run = 0, peak = 0, dd = 0;
@@ -808,7 +806,7 @@ async function loadResults() {
         <td>₹${num(t.entry_premium)} → ₹${num(t.exit_premium)}</td>
         <td class="${(t.pnl_rs ?? 0) >= 0 ? "up" : "down"}"><b>${rupee(t.pnl_rs ?? 0)}</b></td>
         <td>${rupee(t._run)}</td></tr>`).join("")}
-    </table></div>` : `<p class="hint">No closed paper trades yet. Trades appear here after they hit the SL, the target, or the 15:15 exit.</p>`;
+    </table></div>` : `<p class="hint">No closed paper trades yet.</p>`;
 
   } catch (e) {
     kp.innerHTML = `<p class="error">${esc(e.message)}</p>`;
@@ -1199,7 +1197,7 @@ function renderPositions() {
         <button type="submit" class="primary">Save</button><button type="button" data-act="cancel">Cancel</button>
       </form>
       <div class="row-sb"><button data-act="edit">Edit SL / target</button><button class="danger" data-act="exit">Exit</button></div>
-    </section>`; }).join("") : `<section class="card"><p class="hint">No open positions. Pick a contract on the Trade tab.</p></section>`;
+    </section>`; }).join("") : `<section class="card"><p class="hint">No open positions.</p></section>`;
   document.querySelectorAll(".pos-card").forEach((c) => {
     const id = +c.dataset.id, form = c.querySelector(".pos-edit");
     c.querySelector("[data-act=exit]").onclick = async (e) => {
@@ -1317,21 +1315,17 @@ function renderPracticeState(st) {
   const g = st.guard ?? {}, day = g.day && g.day.date === st.date ? g.day : null, lim = { ...GUARD_DEFAULTS, ...(g.limits ?? {}) };
   const locked = Boolean(g.lock) || day?.locked_by_app;
   const R = (x) => `₹${num(x, 0)}`;
-  $("g-rules-text").innerHTML = `Rules on your real Upstox account: −${R(lim.loss_limit)} daily loss cap · −${R(lim.trade_stop)} per-trade stop · max ${lim.max_trades} trades a day ·
-    from +${R(lim.target)} the day keeps ${Math.round(lim.floor_pct * 100)}% of its best P&amp;L (no profit cap) · after a good day the cap tightens to ${Math.round((lim.good_pct ?? 0.5) * 100)}% of that profit ·
-    month locks at +${R(lim.month_target ?? 15000)}${lim.mfloor_start ? `, and once the month has closed a day at +${R(lim.mfloor_start)} it keeps at least ${R(lim.mfloor_min)} or ${Math.round((lim.mfloor_pct ?? 0.7) * 100)}% of its best close` : ""}.
-    <a href="#" class="go-settings" data-sec="rules">Change in Settings</a>`;
   $("g-status").className = `pill ${locked ? "err" : "ok"}`;
   $("g-status").textContent = locked ? "🔒 F&O locked" : "🟢 watching";
   $("g-kpis").innerHTML = [
     kpi("Real P&L today", day ? rs(day.pnl ?? 0) : "–", (day?.pnl ?? 0) >= 0 ? "up" : "down"),
-    kpi("Loss cap today", `−₹${num(day?.cap ?? lim.loss_limit, 0)}${day?.cap != null && day.cap < lim.loss_limit ? " (good-day rule)" : ""}`),
+    kpi("Loss room left", `₹${num(Math.max(0, (day?.cap ?? lim.loss_limit) + (day?.pnl ?? 0)), 0)}`),
     kpi("Trades today", `${day?.trades ?? 0} / ${lim.max_trades}`),
     kpi("Best today", day ? rs(day.peak ?? 0) : "–", (day?.peak ?? 0) > 0 ? "up" : ""),
-    kpi("Profit floor", day?.floor != null ? `+₹${num(day.floor, 0)}` : `from +₹${num(lim.target, 0)}`),
+    kpi("Profit floor", day?.floor != null ? `+₹${num(day.floor, 0)}` : "off"),
     kpi("Month so far", day?.mtd != null ? `${rs(Math.round(day.mtd + (day.pnl ?? 0)))} / +₹${num(lim.month_target ?? 15000, 0)}` : "–",
       day?.mtd != null && day.mtd + (day.pnl ?? 0) < 0 ? "down" : "up"),
-    kpi("Month floor", day?.mfloor != null ? `+₹${num(day.mfloor, 0)} (best close +₹${num(day.mbest, 0)})` : `starts at +₹${num(lim.mfloor_start ?? 7000, 0)}`),
+    kpi("Month floor", day?.mfloor != null ? `+₹${num(day.mfloor, 0)}` : "off"),
     kpi("Last check", day?.at ?? "–"),
     kpi("Lock", g.lock ? `since ${fmtTime(g.lock.locked_at)} · unlocks next trading morning` : "none"),
   ].join("");
@@ -1350,7 +1344,7 @@ function renderProtect(st) {
     ${ex.map((e) => `<tr><td><b>${esc(e.code)}</b></td><td>${esc(e.ip ?? "")}<br><span class="hint">v${esc(e.version ?? "")}</span></td>
       <td><span class="pill ${e.paired ? "ok" : "warn"}">${e.paired ? "paired" : "waiting for you"}</span></td><td>${esc(ago(e.last_seen))}</td>
       <td>${e.paired ? "" : `<button class="x-approve" data-id="${esc(e.id)}" data-code="${esc(e.code)}">Approve</button> `}<button class="x-revoke" data-id="${esc(e.id)}">Remove</button></td></tr>`).join("")}
-    </table></div>` : `<p class="hint">No server has asked to pair yet. Once it is installed it shows a 6-character code here.</p>`;
+    </table></div>` : `<p class="hint">No server waiting to pair.</p>`;
   document.querySelectorAll(".x-approve").forEach((b) => (b.onclick = async () => {
     if (!confirm(`Approve server with code ${b.dataset.code}? Only approve if this is the code your server printed.`)) return;
     try { renderProtect(await trader("exec_approve", { id: b.dataset.id })); $("s-exec-msg").textContent = "✅ Server paired."; } catch (e) { $("s-exec-msg").textContent = e.message; }
@@ -1398,7 +1392,7 @@ async function loadOverview() {
     const day = g.day && g.day.date === gs.date ? g.day : null, pnl = day?.pnl ?? 0;
     const lockedNow = Boolean(g.lock) || day?.locked_by_app;
     tiles[0] = tile(LABELS[0], day ? rupee(pnl) : "₹0",
-      `${lockedNow ? "🔒 " : ""}${day?.trades ?? 0}/${lim.max_trades} trades · cap −₹${num(day?.cap ?? lim.loss_limit, 0)}${day?.mtd != null ? ` · month ${rs(Math.round(day.mtd + pnl))}` : ""}`, pnl >= 0 ? "up" : "down", "guard");
+      `${lockedNow ? "🔒 " : ""}${day?.trades ?? 0}/${lim.max_trades} trades · loss room ₹${num(Math.max(0, (day?.cap ?? lim.loss_limit) + pnl), 0)}${day?.mtd != null ? ` · month ${rs(Math.round(day.mtd + pnl))}` : ""}`, pnl >= 0 ? "up" : "down", "guard");
     tiles[1] = tile(LABELS[1], rupee(gs.realised ?? 0), `${gs.trades.length} trade${gs.trades.length === 1 ? "" : "s"} · balance ₹${num(gs.account?.balance ?? 0, 0)}`, (gs.realised ?? 0) >= 0 ? "up" : "down", "practice");
     const pr = gs.protect ?? {};
     const ex = (pr.executors ?? []).find((e) => e.paired);
@@ -1494,7 +1488,7 @@ async function loadJournal() {
           ${ol.map((o) => `<div class="ord"><span class="tm">${hm(o.placed_at)}</span><div><div class="t">${esc(o.txn ?? "")} ${nm(o.symbol)} · ${o.qty ?? ""}</div>
             <div class="m">${esc(o.order_type ?? "")}${o.trigger_price ? ` · trigger ${num(o.trigger_price)}` : ""}${o.avg_price ? ` · filled @ ${num(o.avg_price)}` : o.price ? ` @ ${num(o.price)}` : ""}${o.history?.length > 1 ? ` · modified ${o.history.length - 1}×` : ""}</div></div>
             <div class="r"><span class="pill ${/complete/i.test(o.status ?? "") ? "ok" : /reject|cancel/i.test(o.status ?? "") ? "" : "warn"}">${esc(o.status ?? "")}</span></div></div>`).join("")}</details>` : ""}
-      </div>`; }).join("") : `<p class="hint">No saved trading days in this period. The journal is saved at 15:50 on trading days.</p>`;
+      </div>`; }).join("") : `<p class="hint">No saved trading days in this period.</p>`;
   document.querySelectorAll("#jr-days .day-row").forEach((b) => (b.onclick = () => $(`jd-${b.dataset.jd}`).classList.toggle("hidden")));
 }
 
@@ -1510,7 +1504,7 @@ async function loadResearch() {
     ]);
     RC.rows = calls;
     const l = lst[0]?.value, age = l?.last_seen ? (Date.now() - Date.parse(l.last_seen)) / 60000 : null;
-    $("rc-listener").innerHTML = l ? `Listener ${age != null && age < 12 ? `<span class="pill ok">online</span>` : `<span class="pill warn">offline</span>`} · ${esc(l.channel ?? "")} · last check-in ${esc(new Date(l.last_seen).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }))}`
+    $("rc-listener").innerHTML = l ? `Listener ${age != null && age < 12 ? `<span class="pill ok">online</span>` : `<span class="pill warn">offline</span>`} · ${esc(new Date(l.last_seen).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }))}`
       : `Listener not connected yet — set it up on the Oracle server (oracle/install_research.sh).`;
     rcRender();
   } catch (e) { $("rc-list").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
@@ -1546,7 +1540,7 @@ function rcRender() {
     const res = x && x.status !== "OPEN" ? `<b class="${x.pnl_lot >= 0 ? "up" : "down"}">${rs(x.pnl_lot)}</b>` : `<span class="pill ${r.status === "REVIEW" ? "warn" : ""}">${ST[r.status] ?? esc(r.status)}</span>`;
     return `<div class="ord"><span class="tm">${esc(when)}</span><div><div class="t">${esc(r.underlying)} ${esc(exp)} ${num(r.strike)} ${esc(r.opt_type)}${r.edited ? ` <span class="pill warn">edited</span>` : ""}${r.deleted ? ` <span class="pill warn">deleted</span>` : ""}</div>
       <div class="m">entry ${num(r.entry_lo)}–${num(r.entry_hi)} · target ${num(r.target)} · SL ${num(r.sl)}${s?.fill ? ` · filled ${num(s.fill.price)}${s.fill.slip_pct > 0 ? ` (+${s.fill.slip_pct}%)` : ""}` : ""}${x && x.status !== "OPEN" ? ` · ${esc(x.status)} ${num(x.exit_price)}` : ""}${r.book_price != null ? ` · channel booked ${num(r.book_price)}` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</div></div>
-      <div class="r">${res}</div></div>`; }).join("") : `<p class="hint">No research calls yet. They appear here once the listener on the Oracle server is running.</p>`;
+      <div class="r">${res}</div></div>`; }).join("") : `<p class="hint">No research calls yet.</p>`;
 }
 
 // Practice → Trade: today's Signal Desk alerts as chips above the chart (tap a running one = "Practise this")
@@ -1604,7 +1598,7 @@ function renderRules() {
   };
   $("btn-rules-save").disabled = !Object.keys(ST.edits).length;
   const f = r.fixed;
-  $("rules-fixed").innerHTML = `Profit floor never below +₹${num(f.floor, 0)} · good-day rule: after a day of +₹${num(f.good_day, 0)} or more, the cap is ${Math.round(f.good_pct * 100)}% of that profit (never below ₹${num(f.cap_min, 0)}) ·
+  if ($("rules-fixed")) $("rules-fixed").innerHTML = `Profit floor never below +₹${num(f.floor, 0)} · good-day rule: after a day of +₹${num(f.good_day, 0)} or more, the cap is ${Math.round(f.good_pct * 100)}% of that profit (never below ₹${num(f.cap_min, 0)}) ·
     month floor: once a day closes the month at +₹${num(f.mfloor_start, 0)}, the month keeps at least ₹${num(f.mfloor_min, 0)} or ${Math.round(f.mfloor_pct * 100)}% of its best close.
     These change at the monthly review.`;
 }
