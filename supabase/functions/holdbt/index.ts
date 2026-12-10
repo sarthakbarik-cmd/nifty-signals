@@ -1,6 +1,9 @@
 // Edge Function `holdbt` — research only (owner 10 Dec 2026): buy the ATM option in the 09:20 bias direction and hold
 // to 15:15 with a % stop (Plan A), or 2 lots with a partial booking and a step trail (Plan B / T). REAL expired-option
 // 1-min candles (Upstox Plus). No orders, no alerts, no live effect. Auth: scheduler secret. Rules: _shared/holdbt.ts.
+// Time-of-day test (owner 10 Dec): small ₹ targets, ₹ stops or none, entries at 09:15 / 09:30 / 10:00 / 14:30.
+//   {"action":"collect_tod","from","to"} → option_bt test = "tod_day" (one row per day per slot, ATM at that minute)
+//   {"action":"sim_tod","targets":[10,15,20],"stops":[0,5,8,10,15,20,30]} (0 = no stop)
 // Body: {"action":"collect","from":"2025-12-01","to":"2025-12-31"} → option_bt rows test = "hold_day" (needs bias_day rows)
 //       {"action":"sim","variants":[{"plan":"A","sl":0.2}, …]} (default grid if omitted) → summary per variant
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -61,6 +64,15 @@ function xStats(res: { r: HoldResult }[]) {
     miss_over_5000: ml.filter((v) => v <= -5000).length, miss_positive: ml.filter((v) => v > 0).length };
 }
 
+/** Entry slots. Direction: gap = 09:15 open vs previous close; bias = the 09:20 rule; trend = price now vs the day's open. */
+export const SLOTS = [
+  { name: "09:15 gap", at: "09:15", dir: "gap" }, { name: "09:30 bias", at: "09:30", dir: "bias" }, { name: "09:30 trend", at: "09:30", dir: "trend" },
+  { name: "10:00 bias", at: "10:00", dir: "bias" }, { name: "10:00 trend", at: "10:00", dir: "trend" },
+  { name: "14:30 bias", at: "14:30", dir: "bias" }, { name: "14:30 trend", at: "14:30", dir: "trend" },
+] as const;
+const toMin = (hhmm: string) => +hhmm.slice(0, 2) * 60 + +hhmm.slice(3);
+const minus1 = (hhmm: string) => { const m = +hhmm.slice(0, 2) * 60 + +hhmm.slice(3) - 1; return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
+
 Deno.serve(async (req) => {
   const store = new SupabaseStore();
   if (!(await store.checkCronSecret(req.headers.get("x-cron-secret")))) return json({ error: "not allowed" }, 401);
@@ -100,6 +112,76 @@ Deno.serve(async (req) => {
       const n = rows.filter((r) => r.status === "INFO").length;
       await store.log("holdbt", "info", `holdbt collect ${from}..${to}: ${n} days, ${rows.length - n} skipped`);
       return json({ from, to, days: n, skipped: rows.filter((r) => r.status === "SKIPPED").map((r) => `${r.date} ${r.reason}`) });
+    }
+    if (body.action === "collect_tod") {
+      const from = String(body.from), to = String(body.to);
+      const token = await store.getValidToken();
+      if (!token) return json({ error: "no Upstox token" }, 412);
+      const up = new Up(token);
+      const holidays = new Set<string>(((await store.getConfig("holidays"))?.dates ?? []) as string[]);
+      const expiries = (await up.expiries()).sort();
+      const isTrading = (d: string) => (wd(d) < 5 && !holidays.has(d)) || expiries.includes(d);
+      const prevTrading = (d: string) => { let p = addDays(d, -1); while (!isTrading(p)) p = addDays(p, -1); return p; };
+      const { data: days, error } = await store.db.from("option_bt").select("date,extra").eq("test", "bias_day").gte("date", from).lte("date", to).order("date");
+      if (error) throw new Error(error.message);
+      const rows: Record<string, unknown>[] = [], skipped: string[] = [];
+      for (const d of days ?? []) {
+        const exp = pickExpiry(d.date, expiries, prevTrading);
+        if (!exp) { skipped.push(`${d.date} expiry not in expired data`); continue; }
+        const nraw = (await up.get(`/v3/historical-candle/${enc("NSE_INDEX|Nifty 50")}/minutes/1/${d.date}/${d.date}`)).data?.candles ?? [];
+        const nifty = new Map<string, { o: number; c: number }>((nraw as any[][]).map((x) => [candleSlot(String(x[0])), { o: +x[1], c: +x[4] }]));
+        const open = nifty.get("09:15")?.o, pdc = d.extra?.lv?.PDC as number | undefined, bias = d.extra?.B920 as string | null;
+        if (open == null || pdc == null) { skipped.push(`${d.date} no Nifty data`); continue; }
+        const dte = Math.round((Date.parse(exp) - Date.parse(d.date)) / 86_400_000);
+        const cache = new Map<string, Bar[]>();
+        for (const sl of SLOTS) {
+          const ref = sl.at === "09:15" ? open : nifty.get(minus1(sl.at))?.c;
+          if (ref == null) continue;
+          const up1 = sl.dir === "gap" ? (open > pdc ? true : open < pdc ? false : null) : sl.dir === "bias" ? (bias ? bias === "UP" : null) : (ref > open ? true : ref < open ? false : null);
+          if (up1 == null) continue;
+          const side = up1 ? "CE" : "PE", strike = atmStrike(ref), ck = `${strike}${side}`;
+          if (!cache.has(ck)) {
+            const key = await up.key(exp, strike, side);
+            cache.set(ck, key ? (await up.optCandles(key, d.date)).map((k) => [candleSlot(k.t), k.o, k.h, k.l, k.c] as Bar) : []);
+          }
+          const bars = cache.get(ck)!.filter((b) => b[0] >= sl.at && b[0] <= "15:14");
+          if (bars.length < 20 || toMin(bars[0][0]) - toMin(sl.at) > 2) { // the first trade must be within 2 minutes of the entry time
+            skipped.push(`${d.date} ${sl.name} thin data`); continue;
+          }
+          rows.push({ test: "tod_day", date: d.date, side, expiry: exp, entry_time: sl.at, exit_day: d.date, exit_time: "15:14", status: "INFO",
+            reason: sl.name, legs: { strike }, entry_value: bars[0][1], exit_value: bars.at(-1)![4], extra: { slot: sl.name, strike, dte, bars } });
+        }
+      }
+      const del = await store.db.from("option_bt").delete().eq("test", "tod_day").gte("date", from).lte("date", to);
+      if (del.error) throw new Error(del.error.message);
+      for (let i = 0; i < rows.length; i += 100) { const ins = await store.db.from("option_bt").insert(rows.slice(i, i + 100)); if (ins.error) throw new Error(ins.error.message); }
+      await store.log("holdbt", "info", `holdbt collect_tod ${from}..${to}: ${rows.length} rows, ${skipped.length} skipped`);
+      return json({ from, to, rows: rows.length, skipped });
+    }
+    if (body.action === "sim_tod") {
+      const all: { date: string; slot: string; bars: Bar[] }[] = [];
+      for (let off = 0; ; off += 300) {
+        const { data, error } = await store.db.from("option_bt").select("date,extra").eq("test", "tod_day").order("date").order("id").range(off, off + 299);
+        if (error) throw new Error(error.message);
+        for (const r of data ?? []) all.push({ date: r.date, slot: r.extra.slot, bars: r.extra.bars });
+        if ((data ?? []).length < 300) break;
+      }
+      if (!all.length) return json({ error: "no tod_day rows — run collect_tod first" }, 400);
+      const dates = [...new Set(all.map((x) => x.date))].sort(), split = dates[Math.floor(dates.length / 2)];
+      const targets: number[] = body.targets ?? [10, 15, 20], stops: number[] = body.stops ?? [0, 5, 8, 10, 15, 20, 30];
+      const out: Record<string, unknown>[] = [];
+      for (const sl of SLOTS) {
+        const days = all.filter((x) => x.slot === sl.name);
+        for (const t of targets) for (const st of stops) {
+          const res = days.map((d) => ({ date: d.date, r: simulateHold(d.bars, { plan: "X", sl: 0, pts: t, stopPts: st || undefined }) })).filter((x) => x.r) as { date: string; r: HoldResult }[];
+          const s = summarise("", res, split);
+          out.push({ slot: sl.name, tgt: t, stop: st || "none", n: s.days, total: s.total, avg: s.avg, win: s.win_pct, hit: res.filter((x) => x.r.legs[0].why === "TARGET").length,
+            stopped: res.filter((x) => x.r.legs[0].why === "SL").length, amb: res.filter((x) => x.r.amb).length, worst: s.worst, dd: s.max_drawdown, h1: s.h1, h2: s.h2,
+            streak: s.max_loss_streak, avg_entry: s.avg_entry });
+        }
+      }
+      await store.log("holdbt", "info", `holdbt sim_tod: ${all.length} rows, ${out.length} results`);
+      return json({ days: dates.length, first: dates[0], last: dates.at(-1), split, results: out });
     }
     if (body.action === "sim") {
       const { data, error } = await store.db.from("option_bt").select("date,side,extra").eq("test", "hold_day").eq("status", "INFO").order("date").range(0, 999);

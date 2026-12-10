@@ -47,3 +47,10 @@ Deno.test("Plan X: no stop, +50 target, deepest dip before it recorded", () => {
   const t = simulateHold(B([[249.5, 260, 120, 130], [130, 140, 110, 115]]), { plan: "X", sl: 0, pts: 50 })!;
   eq([t.legs[0].why, t.legs[0].exit, t.mae], ["TIME", 114.5, 140]);
 });
+
+Deno.test("Plan X with a ₹ stop: stop first when both touch in one minute", () => {
+  const r = simulateHold(B([[99.5, 104, 97, 103], [103, 111, 95, 110]]), { plan: "X", sl: 0, pts: 10, stopPts: 5 })!;
+  eq([r.legs[0].why, r.legs[0].exit, r.amb], ["SL", 94.5, true]);
+  const w = simulateHold(B([[99.5, 104, 97, 103], [103, 111, 102, 110]]), { plan: "X", sl: 0, pts: 10, stopPts: 5 })!;
+  eq([w.legs[0].why, w.legs[0].exit, w.amb], ["TARGET", 110, undefined]);
+});

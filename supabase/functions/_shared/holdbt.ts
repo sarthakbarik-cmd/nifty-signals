@@ -15,9 +15,10 @@ export const LOT = 65;
 export type Bar = [string, number, number, number, number]; // [hh:mm, open, high, low, close]
 //  Plan X (owner 10 Dec): 1 lot, NO stop, fixed target of `pts` rupees of premium; else exit 15:14. `mae` = deepest fall
 //          below entry (₹ premium) before the exit — shows which stops would have been hit first.
-export interface HoldCfg { plan: "A" | "B" | "T" | "X"; sl: number; tgt?: number; pts?: number; slip?: number; be?: number }
+//          `stopPts` (optional) = a fixed stop in ₹ of premium below entry; a minute touching both counts as the stop (`amb`).
+export interface HoldCfg { plan: "A" | "B" | "T" | "X"; sl: number; tgt?: number; pts?: number; stopPts?: number; slip?: number; be?: number }
 export interface Leg { exit: number; at: string; why: "SL" | "BE" | "TRAIL" | "TARGET" | "TIME" }
-export interface HoldResult { entry: number; legs: Leg[]; pnl: number; mae: number }
+export interface HoldResult { entry: number; legs: Leg[]; pnl: number; mae: number; amb?: boolean }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const legPnl = (entry: number, exit: number) =>
@@ -29,13 +30,15 @@ export function simulateHold(bars: Bar[], cfg: HoldCfg): HoldResult | null {
   const slip = cfg.slip ?? 0.5, be = cfg.be ?? 2;
   const E = r2(bars[0][1] + slip);
   const step = cfg.tgt ? E * cfg.tgt : 0;
-  let stop = cfg.plan === "X" ? -Infinity : E * (1 - cfg.sl), lots = cfg.plan === "B" ? 2 : 1, booked = false, moved = false;
+  let stop = cfg.plan === "X" ? (cfg.stopPts ? E - cfg.stopPts : -Infinity) : E * (1 - cfg.sl), lots = cfg.plan === "B" ? 2 : 1, booked = false, moved = false;
   const legs: Leg[] = [];
-  let low = E;
+  let low = E, amb = false;
   for (const [m, o, h, l] of bars) {
     low = Math.min(low, l); // a target minute's low counts as if it came first (conservative for "would a stop have hit")
-    if (cfg.plan === "X" && cfg.pts && h >= E + cfg.pts) {
-      legs.push({ exit: r2(E + cfg.pts), at: m, why: "TARGET" });
+    const tgtHit = cfg.plan === "X" && !!cfg.pts && h >= E + cfg.pts;
+    if (tgtHit && l <= stop) amb = true;
+    if (tgtHit && l > stop) {
+      legs.push({ exit: r2(E + cfg.pts!), at: m, why: "TARGET" });
       lots = 0;
       break;
     }
@@ -62,7 +65,7 @@ export function simulateHold(bars: Bar[], cfg: HoldCfg): HoldResult | null {
     const last = bars[bars.length - 1];
     for (let i = 0; i < lots; i++) legs.push({ exit: r2(Math.max(0.05, last[4] - slip)), at: last[0], why: "TIME" });
   }
-  return { entry: E, legs, pnl: Math.round(legs.reduce((a, g) => a + legPnl(E, g.exit), 0)), mae: r2(E - low) };
+  return { entry: E, legs, pnl: Math.round(legs.reduce((a, g) => a + legPnl(E, g.exit), 0)), mae: r2(E - low), ...(amb ? { amb } : {}) };
 }
 
 export interface Summary {
