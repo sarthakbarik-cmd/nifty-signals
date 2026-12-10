@@ -26,6 +26,7 @@ import { sendTelegram } from "../_shared/notify.ts";
 import { dayReport, monthReport, type SigNote } from "../_shared/report.ts";
 import { fmtRule, nextMonthStart, RULES, splitChanges } from "../_shared/rules.ts";
 import { type Bar, callStatus, contractId, entryMessage, parseResearch, type RCall, simulateCall } from "../_shared/research.ts";
+import { type RealTrade, shadowRow } from "../_shared/tradeshadow.ts";
 import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -409,6 +410,8 @@ async function journal(force = false) {
   let candles = 0;
   try { candles = await saveTradeCandles(date, traded); } catch (e) { await log("warn", `trade candles not saved: ${(e as Error).message}`); }
   await log("info", `journal ${date}: ${pnl >= 0 ? "+" : ""}${pnl}, ${trades.length} trades, ${orders} orders, ${candles} candle sets`, { row, trades: trades.length, orders, candles });
+  // shadow plans (owner 10 Dec 2026): results only, shown in Reports → Shadow
+  try { await saveShadow(date, date); } catch (e) { await log("warn", `shadow plans not saved: ${(e as Error).message}`); }
   let report: string | null = null;
   try { report = await sendReport(date); } catch (e) { await log("error", `day report failed: ${(e as Error).message}`); }
   // last trading day of the month: the monthly report (with the 50% invest reminder)
@@ -417,6 +420,21 @@ async function journal(force = false) {
     try { month = await sendMonthReport(date.slice(0, 7)); } catch (e) { await log("error", `month report failed: ${(e as Error).message}`); }
   }
   return { date, row, trades: trades.length, report_sent: Boolean(report), month_report_sent: Boolean(month) };
+}
+
+/** Shadow plans A/B/C for the real trades of [from, to] (per 1 lot, after close). Reads saved trades + candles only. */
+async function saveShadow(from: string, to: string): Promise<{ trades: number; ok: number }> {
+  const { data: trades, error } = await db.from("real_trades").select("*").gte("date", from).lte("date", to).order("date").order("seq");
+  if (error) throw new Error(error.message);
+  const rows = [];
+  for (const t of (trades ?? []) as RealTrade[]) {
+    const { data: tc } = await db.from("trade_candles").select("candles").eq("date", t.date).eq("instrument_token", t.instrument_token).maybeSingle();
+    rows.push({ ...shadowRow(t, (tc?.candles as any[]) ?? null), computed_at: new Date().toISOString() });
+  }
+  const del = await db.from("trade_shadow").delete().gte("date", from).lte("date", to);
+  if (del.error) throw new Error(del.error.message);
+  if (rows.length) { const ins = await db.from("trade_shadow").insert(rows); if (ins.error) throw new Error(ins.error.message); }
+  return { trades: rows.length, ok: rows.filter((r) => r.status === "OK").length };
 }
 
 /** Coach data: the whole session's 1-min candles of each traded instrument (read-only market data). */
@@ -711,6 +729,7 @@ Deno.serve(async (req) => {
       if (!ok) throw new HttpError(401, "Bad scheduler secret.");
       if (action === "guard") return json(await guard());
       if (action === "journal") return json(await journal(Boolean(body.force)));
+      if (action === "shadow") return json(await saveShadow(String(body.from ?? ist().date), String(body.to ?? body.from ?? ist().date)));
       if (action === "report") return json({ text: await sendReport(String(body.date ?? ist().date)) });
       if (action === "month_report") return json({ text: await sendMonthReport(String(body.month ?? ist().date.slice(0, 7))) });
       if (action === "health") return json(await health(Boolean(body.report)));
