@@ -170,12 +170,14 @@ Deno.serve(async (req) => {
       const dates = [...new Set(all.map((x) => x.date))].sort(), split = dates[Math.floor(dates.length / 2)];
       const targets: number[] = body.targets ?? [10, 15, 20], stops: number[] = body.stops ?? [0, 5, 8, 10, 15, 20, 30];
       const out: Record<string, unknown>[] = [];
-      for (const sl of SLOTS) {
+      // robustness: `slips` = ₹ slippage per side, `delays` = enter N minutes after the slot time (both default to the base case)
+      const slips: number[] = body.slips ?? [0.5], delays: number[] = body.delays ?? [0];
+      for (const sl of SLOTS.filter((x) => !body.slots || body.slots.includes(x.name))) {
         const days = all.filter((x) => x.slot === sl.name);
-        for (const t of targets) for (const st of stops) {
-          const res = days.map((d) => ({ date: d.date, r: simulateHold(d.bars, { plan: "X", sl: 0, pts: t, stopPts: st || undefined }) })).filter((x) => x.r) as { date: string; r: HoldResult }[];
+        for (const t of targets) for (const st of stops) for (const slip of slips) for (const dl of delays) {
+          const res = days.map((d) => ({ date: d.date, r: simulateHold(d.bars.slice(dl), { plan: "X", sl: 0, pts: t, stopPts: st || undefined, slip }) })).filter((x) => x.r) as { date: string; r: HoldResult }[];
           const s = summarise("", res, split);
-          out.push({ slot: sl.name, tgt: t, stop: st || "none", n: s.days, total: s.total, avg: s.avg, win: s.win_pct, hit: res.filter((x) => x.r.legs[0].why === "TARGET").length,
+          out.push({ slot: sl.name, tgt: t, stop: st || "none", slip, delay: dl, n: s.days, total: s.total, avg: s.avg, win: s.win_pct, hit: res.filter((x) => x.r.legs[0].why === "TARGET").length,
             stopped: res.filter((x) => x.r.legs[0].why === "SL").length, amb: res.filter((x) => x.r.amb).length, worst: s.worst, dd: s.max_drawdown, h1: s.h1, h2: s.h2,
             streak: s.max_loss_streak, avg_entry: s.avg_entry });
         }
