@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" />
   <script>try { const t = localStorage.getItem("nd-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-  <link rel="stylesheet" href="style.css?v=20261210a" />
+  <link rel="stylesheet" href="style.css?v=20261210b" />
 </head>
 <body>
   <main id="signed-out" class="hidden">
@@ -231,7 +231,7 @@
 
         <!-- Reports: Signal Desk + Trend Rider (paper) -->
         <div id="at-reports" class="at hidden">
-          <div class="seg wide" id="rp-tabs"><button data-rp="sd" class="on">Signal Desk</button><button data-rp="tr">Trend Rider</button><button data-rp="rc">Research</button></div>
+          <div class="seg wide" id="rp-tabs"><button data-rp="sd" class="on">Signal Desk</button><button data-rp="tr">Trend Rider</button><button data-rp="rc">Research</button><button data-rp="sh">Shadow</button></div>
           <div id="rp-sd">
             <section class="card">
               <div class="card-head"><h2>This month</h2><span class="sub-label">Nifty 15-min setups · +30 / −20 points</span></div>
@@ -252,6 +252,16 @@
               <div id="rc-break"></div>
             </section>
             <section class="card"><div class="card-head"><h2>Calls</h2><span class="sub-label" id="rc-count"></span></div><div id="rc-list"></div></section>
+          </div>
+          <div id="rp-sh" class="hidden">
+            <section class="card">
+              <div class="card-head"><h2>Shadow plans <span class="pill">PAPER</span></h2><button id="btn-sh-refresh" class="tool">Refresh</button></div>
+              <div class="hint">Your real trades replayed per 1 lot from your fill · exit 12:00 (after-noon entries: close)</div>
+              <div class="seg" id="sh-var"><button data-v="A" class="on">A −15/+30</button><button data-v="B">B −15/+20</button><button data-v="C">C −20/none</button></div>
+              <div class="kpis" id="sh-kpis"></div>
+              <div id="sh-break"></div>
+            </section>
+            <section class="card"><div class="card-head"><h2>Trades</h2><span class="sub-label" id="sh-count"></span></div><div id="sh-list"></div></section>
           </div>
           <div id="rp-tr" class="hidden">
             <section class="card">
@@ -360,7 +370,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.0/dist/umd/supabase.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/protobufjs@7.4.0/dist/protobuf.min.js"></script>
-  <script src="config.js?v=20261210a"></script>
-  <script type="module" src="app.js?v=20261210a"></script>
+  <script src="config.js?v=20261210b"></script>
+  <script type="module" src="app.js?v=20261210b"></script>
 </body>
 </html>

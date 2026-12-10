@@ -83,9 +83,10 @@ const RP = { cur: "sd" };
 function rpTab(name) {
   RP.cur = name;
   document.querySelectorAll("#rp-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.rp === name));
-  $("rp-sd").classList.toggle("hidden", name !== "sd"); $("rp-tr").classList.toggle("hidden", name !== "tr"); $("rp-rc").classList.toggle("hidden", name !== "rc");
+  $("rp-sd").classList.toggle("hidden", name !== "sd"); $("rp-tr").classList.toggle("hidden", name !== "tr"); $("rp-rc").classList.toggle("hidden", name !== "rc"); $("rp-sh").classList.toggle("hidden", name !== "sh");
   if (name === "tr") { loadResults(); loadSignals(); }
   if (name === "rc") loadResearch();
+  if (name === "sh") loadShadow();
 }
 document.querySelectorAll("#rp-tabs button").forEach((b) => (b.onclick = () => rpTab(b.dataset.rp)));
 /** Account → ⚙ Settings with one section opened (conn · rules · tg · profile · app · backup · adv). */
@@ -1541,6 +1542,64 @@ function rcRender() {
     return `<div class="ord"><span class="tm">${esc(when)}</span><div><div class="t">${esc(r.underlying)} ${esc(exp)} ${num(r.strike)} ${esc(r.opt_type)}${r.edited ? ` <span class="pill warn">edited</span>` : ""}${r.deleted ? ` <span class="pill warn">deleted</span>` : ""}</div>
       <div class="m">entry ${num(r.entry_lo)}–${num(r.entry_hi)} · target ${num(r.target)} · SL ${num(r.sl)}${s?.fill ? ` · filled ${num(s.fill.price)}${s.fill.slip_pct > 0 ? ` (+${s.fill.slip_pct}%)` : ""}` : ""}${x && x.status !== "OPEN" ? ` · ${esc(x.status)} ${num(x.exit_price)}` : ""}${r.book_price != null ? ` · channel booked ${num(r.book_price)}` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</div></div>
       <div class="r">${res}</div></div>`; }).join("") : `<p class="hint">No research calls yet.</p>`;
+}
+
+// Account → Reports → Shadow: the owner's real trades replayed per 1 lot with plans A/B/C, computed by the server after close
+const SH = { v: "A", rows: [] };
+document.querySelectorAll("#sh-var button").forEach((b) => (b.onclick = () => { SH.v = b.dataset.v; document.querySelectorAll("#sh-var button").forEach((x) => x.classList.toggle("on", x === b)); shRender(); }));
+$("btn-sh-refresh").onclick = () => loadShadow();
+async function loadShadow() {
+  try {
+    SH.rows = (await rows(sb.from("trade_shadow").select("*").order("date", { ascending: false }).order("seq", { ascending: false }).limit(500)))
+      .sort((a, b) => (a.date === b.date ? b.seq - a.seq : a.date < b.date ? 1 : -1)); // newest first
+    shRender();
+  }
+  catch (e) { $("sh-list").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+/** "NIFTY26D1526000CE" → "NIFTY 15 Dec 26000 CE"; "MIDCPNIFTY26DEC14800CE" → "MIDCPNIFTY Dec 14800 CE". */
+function shSym(s) {
+  const M = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  let m = /^([A-Z]+?)(\d{2})([1-9OND])(\d{2})(\d+)(CE|PE)$/.exec(s ?? "");
+  if (m) return `${m[1]} ${+m[4]} ${M[{ O: 9, N: 10, D: 11 }[m[3]] ?? +m[3] - 1]} ${m[5]} ${m[6]}`;
+  m = /^([A-Z]+?)(\d{2})([A-Z]{3})(\d+)(CE|PE)$/.exec(s ?? "");
+  return m ? `${m[1]} ${m[3][0]}${m[3].slice(1).toLowerCase()} ${m[4]} ${m[5]}` : s ?? "";
+}
+function shRender() {
+  const v = SH.v, okRows = SH.rows.filter((r) => r.status === "OK" && r.plans?.[v]);
+  const plan = (r) => r.plans[v].rs, you = (r) => r.you.rs, sum = (l, f) => l.reduce((a, r) => a + f(r), 0);
+  const pNet = sum(okRows, plan), yNet = sum(okRows, you), pWin = okRows.filter((r) => plan(r) > 0).length;
+  const first = okRows.length ? okRows[okRows.length - 1].date : null;
+  const since = first ? `since ${new Date(first + "T00:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" })}` : "";
+  const kpi = (l, val, c = "", sub = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${val}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  const ud = (x) => (x >= 0 ? "up" : "down");
+  $("sh-kpis").innerHTML = okRows.length ? [
+    kpi(`Plan ${v}`, rs(pNet), ud(pNet), `${okRows.length} trades · ${since}`),
+    kpi("You, same trades", rs(yNet), ud(yNet), "per 1 lot · after charges"),
+    kpi("Difference", rs(pNet - yNet), ud(pNet - yNet), `plan ${v} − you`),
+    kpi(`Plan ${v} won`, `${Math.round((pWin / okRows.length) * 100)}%`, "", `${pWin} of ${okRows.length}`),
+  ].join("") : kpi(`Plan ${v}`, "–", "", "no trades yet");
+  // patterns: first trade of the day vs after a win / a loss (your result), size, entry time, how the plan exited
+  const asc = okRows.slice().reverse(), prev = new Map();
+  for (let i = 0; i < asc.length; i++) prev.set(asc[i], i && asc[i - 1].date === asc[i].date ? (you(asc[i - 1]) > 0 ? "after a win" : "after a loss") : "first of day");
+  const grp = (f, order) => { const m = new Map(); for (const r of okRows) { const k = f(r); const g = m.get(k) ?? { n: 0, p: 0, y: 0 }; g.n++; g.p += plan(r); g.y += you(r); m.set(k, g); }
+    return order.filter((k) => m.has(k)).map((k) => [k, m.get(k)]); };
+  const line = (t, l) => l.length ? `<div class="hint"><b>${t}:</b> ${l.map(([k, g]) => `${esc(k)} ${g.n} · you ${rs(g.y)} / plan ${rs(g.p)}`).join(" · ")}</div>` : "";
+  const ex = (w) => okRows.filter((r) => r.plans[v].why === w).length;
+  $("sh-break").innerHTML = okRows.length ? line("Trade", grp((r) => prev.get(r), ["first of day", "after a win", "after a loss"])) +
+    line("Size", grp((r) => (r.lots > 1 ? "2+ lots" : "1 lot"), ["1 lot", "2+ lots"])) +
+    line("Entry", grp((r) => (r.entry_time < "10:00" ? "before 10:00" : r.entry_time < "12:00" ? "10:00–12:00" : "after 12:00"), ["before 10:00", "10:00–12:00", "after 12:00"])) +
+    `<div class="hint"><b>Plan ${v} exits:</b> target ${ex("TARGET")} · stop ${ex("STOP")} · time ${ex("TIME")}</div>` : "";
+  const W = { TARGET: "target", STOP: "stop", TIME: "time" };
+  $("sh-count").textContent = `${SH.rows.length} trade${SH.rows.length === 1 ? "" : "s"}`;
+  $("sh-list").innerHTML = SH.rows.length ? SH.rows.map((r) => {
+    const when = `${new Date(r.date + "T00:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" })} ${esc(r.entry_time ?? "")}`;
+    const lots = r.lots != null ? ` · ${num(r.lots, 0)} lot${r.lots == 1 ? "" : "s"}` : "";
+    if (r.status !== "OK" || !r.plans?.[v]) return `<div class="ord"><span class="tm">${when}</span><div><div class="t">${esc(shSym(r.symbol))}${lots}</div>
+      <div class="m">${esc(r.reason ?? "not compared")}</div></div><div class="r"><span class="pill">skipped</span></div></div>`;
+    const p = r.plans[v], y = r.you;
+    return `<div class="ord"><span class="tm">${when}</span><div><div class="t">${esc(shSym(r.symbol))}${lots}</div>
+      <div class="m">entry ${num(r.entry)} · you out ${esc(y.at)} at ${num(y.exit)} (${rs(y.rs)}) · plan ${W[p.why] ?? esc(p.why)} ${esc(p.at)} at ${num(p.exit)}</div></div>
+      <div class="r"><b class="${ud(p.rs)}">${rs(p.rs)}</b></div></div>`; }).join("") : `<p class="hint">No real trades yet — the 15:50 journal adds them each day.</p>`;
 }
 
 // Practice → Trade: today's Signal Desk alerts as chips above the chart (tap a running one = "Practise this")
