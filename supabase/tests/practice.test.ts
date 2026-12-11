@@ -56,3 +56,9 @@ Deno.test("real charges: 3 lots NIFTY PE 195 × 198.30, round trip at the same p
   eq(tradePnl(t, 208.3), Math.round(1950 - buy.total - legCharges(195 * 208.3, "SELL").total));
   eq(tradeCharges({ qty: 195, entry_price: 198.3, buy_charges: null }, 198.3), 60); // old trades: flat ₹60
 });
+
+Deno.test("guard watcher: only index options count (owner 11 Dec 2026)", () => {
+  const day = { date: "2026-12-11", alerts: [] as string[] };
+  const s = guardStep(day, [{ instrument_token: "MCX_FO|585921", quantity: 2, pnl: -6000 }, { instrument_token: "NSE_FO|1", quantity: 0, pnl: -200 }], { loss_limit: 2000, target: 1500 });
+  if (s.pnl !== -200 || s.alerts.length || s.lockNow) throw new Error(JSON.stringify(s));
+});

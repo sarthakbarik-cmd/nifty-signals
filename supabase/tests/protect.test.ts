@@ -69,10 +69,10 @@ Deno.test("trade count: positions opened from flat (adds and partial exits don't
   ]), 4);
 });
 
-Deno.test("Upstox: equity positions count in P&L but are never exited; locked day does nothing", () => {
+Deno.test("Upstox: only index options count (owner 11 Dec 2026) — equity / MCX losses never trigger the rules; locked day does nothing", () => {
   const d = day();
-  const s = upstoxDecide(d, [{ instrument_token: "NSE_EQ|INE1", quantity: 10, pnl: -2200 }]);
-  eq([s.actions, s.lockNow], [[], true]);
+  const s = upstoxDecide(d, [{ instrument_token: "NSE_EQ|INE1", quantity: 10, pnl: -2200 }, { instrument_token: "MCX_FO|585921", quantity: 2, pnl: -6000 }, P("1", 65, -300)]);
+  eq([s.pnl, s.actions, s.lockNow, s.alerts], [-300, [], false, []]);
   d.mode = "LOCKED";
   eq(upstoxDecide(d, [P("1", 65, -5000)]).actions, []);
   ok(true);

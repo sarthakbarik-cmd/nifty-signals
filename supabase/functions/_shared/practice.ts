@@ -95,7 +95,7 @@ export const FO = (p: Position) => p.instrument_token.startsWith("NSE_FO|") || p
 
 /** Decide alerts and whether to lock. Alerts fire once per day each. */
 export function guardStep(day: GuardDay, positions: Position[], cfg: GuardCfg) {
-  const pnl = Math.round(positions.reduce((a, p) => a + (Number(p.pnl) || 0), 0));
+  const pnl = Math.round(positions.filter(FO).reduce((a, p) => a + (Number(p.pnl) || 0), 0)); // index options only (owner 11 Dec 2026)
   const openFo = positions.filter((p) => FO(p) && Number(p.quantity) !== 0).length;
   const alerts: string[] = [];
   const fire = (k: string) => { if (!day.alerts.includes(k)) { day.alerts.push(k); alerts.push(k); } };

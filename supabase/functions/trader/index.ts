@@ -27,7 +27,7 @@ import { dayReport, monthReport, type SigNote } from "../_shared/report.ts";
 import { fmtRule, nextMonthStart, RULES, splitChanges } from "../_shared/rules.ts";
 import { type Bar, callStatus, contractId, entryMessage, parseResearch, type RCall, simulateCall } from "../_shared/research.ts";
 import { type RealTrade, shadowRow } from "../_shared/tradeshadow.ts";
-import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, mcxTrades, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
+import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
@@ -134,21 +134,6 @@ async function killSwitch(action: "DISABLE" | "ENABLE", only?: string[]) {
   return { changed: want, status: res.data };
 }
 
-/** Day lock: NSE_FO/BSE_FO first (the rules' segments), then MCX_FO in its own call (owner 10 Dec 2026: when F&O locks, commodities lock too).
- *  MCX is best-effort and separate, so an MCX refusal can never stop the NSE/BSE lock. The morning unlock uses the saved list. */
-async function lockSegments(): Promise<{ changed: string[]; mcxError?: string }> {
-  const k = await killSwitch("DISABLE");
-  const changed = [...k.changed];
-  try { changed.push(...(await killSwitch("DISABLE", ["MCX_FO"])).changed); }
-  catch (e) {
-    const m = (e as Error).message;
-    await log("warn", `MCX kill switch not set: ${m}`);
-    await telegram(`⚠️ F&O is locked, but commodities (MCX) couldn't be locked: ${m.slice(0, 140)}. Please switch on the MCX Kill Switch in the Upstox app.`);
-    return { changed, mcxError: m };
-  }
-  return { changed };
-}
-
 /** Last minute the guard watcher and the Oracle executor stay live (F&O closes 15:45 from 7 Dec 2026; 5-min buffer). */
 const GUARD_END = "15:50";
 
@@ -207,7 +192,7 @@ async function guard() {
     for (const a of s.alerts) await telegram(guardMessage(a, s.pnl, g, s.openFo));
     if (s.lockNow) {
       try {
-        const k = await lockSegments();
+        const k = await killSwitch("DISABLE");
         day.locked_by_app = true; day.locked_at = now.toISOString(); day.segments = k.changed;
         if (k.changed.length) await setCfg("guard_lock", { locked_at: now.toISOString(), segments: k.changed, trigger: day.trigger });
         await telegram(`🔒 F&O LOCKED (daily loss cap) at ${hhmm} — no new F&O orders for 12 hours. It unlocks automatically tomorrow morning.`);
@@ -400,8 +385,9 @@ async function journal(force = false) {
   const { date, trading } = await tradingNow();
   if (!trading && !force) return { skipped: "not a trading day" };
   const positions = ((await up("/v2/portfolio/short-term-positions")).data ?? []) as (UpPos & Record<string, any>)[];
-  const pnl = Math.round(positions.reduce((a, p) => a + (Number(p.pnl) || 0), 0));
+  // index options only (owner 11 Dec 2026): the day's P&L that feeds the rules (yesterday's profit, month numbers) is NSE/BSE F&O
   const foPnl = Math.round(positions.filter((p) => isFo(String(p.instrument_token))).reduce((a, p) => a + (Number(p.pnl) || 0), 0));
+  const pnl = foPnl;
   const f = await cfg<{ date: string; fills: Fill[] }>("up_fills");
   const trades = f?.date === date ? buildTrades(f.fills) : [];
   const day = await cfg<UpDay>("protect_up"), d = day?.date === date ? day : null, lock = await cfg<{ trigger?: string; locked_at: string }>("guard_lock");
@@ -435,22 +421,6 @@ async function journal(force = false) {
     try { month = await sendMonthReport(date.slice(0, 7)); } catch (e) { await log("error", `month report failed: ${(e as Error).message}`); }
   }
   return { date, row, trades: trades.length, report_sent: Boolean(report), month_report_sent: Boolean(month) };
-}
-
-/** Commodity journal (owner 10 Dec 2026), 23:58 IST after MCX closes: today's MCX fills (READ-ONLY GET) → mcx_trades. Gross P&L.
- *  Upstox gives MCX quantities in lots and a shifted exchange_timestamp, so: quantity × units per lot, and the order time. */
-async function mcxJournal(date = ist().date) {
-  const raw = ((await up("/v2/order/trades/get-trades-for-day")).data ?? []) as Record<string, any>[];
-  const trades = mcxTrades(raw);
-  if (!trades.length) return { date, trades: 0 };
-  const del = await db.from("mcx_trades").delete().eq("date", date);
-  if (del.error) throw new Error(del.error.message);
-  const ins = await db.from("mcx_trades").insert(trades.map((t) => ({ date, seq: t.seq, instrument_token: t.instrument_token, symbol: t.symbol, side: t.side,
-    lots: t.lots, qty: t.qty, entry_at: t.entry_at, exit_at: t.exit_at, entry_price: t.entry_price, exit_price: t.exit_price, pnl: t.pnl, status: t.status, note: t.note })));
-  if (ins.error) throw new Error(ins.error.message);
-  const pnl = trades.reduce((a, t) => a + (t.pnl ?? 0), 0);
-  await log("info", `mcx journal ${date}: ${trades.length} trades, ${pnl >= 0 ? "+" : ""}${pnl}`);
-  return { date, trades: trades.length, pnl };
 }
 
 /** Shadow plans A/B/C for the real trades of [from, to] (per 1 lot, after close). Reads saved trades + candles only. */
@@ -628,7 +598,7 @@ async function execSync(body: Record<string, any>) {
     out.actions.upstox = s.actions;
     if (s.lockNow) {
       try {
-        const k = await lockSegments();
+        const k = await killSwitch("DISABLE");
         day.mode = "LOCKED"; day.allowed = {}; // flat now: anything opened later is an override and gets closed
         const trigger = day.month_lock ?? (day.alerts.includes("LOSS") ? "LOSS" : day.alerts.includes("FLOOR") ? "FLOOR" : "MAX_TRADES");
         await setCfg("guard_lock", { locked_at: now.toISOString(), segments: k.changed.length ? k.changed : ["NSE_FO", "BSE_FO"], trigger });
@@ -760,7 +730,6 @@ Deno.serve(async (req) => {
       if (!ok) throw new HttpError(401, "Bad scheduler secret.");
       if (action === "guard") return json(await guard());
       if (action === "journal") return json(await journal(Boolean(body.force)));
-      if (action === "mcx_journal") return json(await mcxJournal(body.date ? String(body.date) : undefined));
       if (action === "shadow") return json(await saveShadow(String(body.from ?? ist().date), String(body.to ?? body.from ?? ist().date)));
       if (action === "report") return json({ text: await sendReport(String(body.date ?? ist().date)) });
       if (action === "month_report") return json({ text: await sendMonthReport(String(body.month ?? ist().date.slice(0, 7))) });
