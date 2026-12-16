@@ -1,5 +1,5 @@
 import { computeLevels, selectExpiries } from "../functions/_shared/levels.ts";
-import { impliedOpen, ladder, levelVerdict, planMessage, postMarket, premarketReport, preopenMessage, scoreDay, sectorLine, vixLine } from "../functions/_shared/briefs.ts";
+import { impliedOpen, ladder, levelVerdict, morningBrief, planMessage, postMarket, scoreDay, sectorLine, vixLine } from "../functions/_shared/briefs.ts";
 import { eq, ok } from "./helpers.ts";
 
 // Real Mon 23 Nov 2026 levels (from Fri 20 Nov: H 25808.8, L 25345.2, C 25800.6) + real OI.
@@ -24,28 +24,28 @@ Deno.test("VIX and sector lines", () => {
   eq(sectorLine([]), "Sectors: n/a");
 });
 
-Deno.test("08:45 pre-market: GIFT → likely open → expected bias by the same 09:20 rule", () => {
-  const r = premarketReport({ today: "2026-11-23", prevDate: "2026-11-20", lv: LV, prev: PREV, prevChg: 120.4, vix: { last: 14.43, chg: 0, pct: 0 },
-    sectors: SECT, gift: GIFT, fii: null, login: false });
+Deno.test("09:09 morning brief: pre-open price, where it opens, bias, levels; no GIFT when the price is known", () => {
+  const r = morningBrief({ today: "2026-11-23", prevDate: "2026-11-20", lv: LV, prev: PREV, prevChg: 120.4, price: 25700, gift: GIFT,
+    vix: { last: 14.43, chg: 0, pct: 0 }, sectors: SECT, fii: null, login: true, notes: ["🔓 F&O unlocked for today."] });
   if (SHOW) console.log(`\n${r.text}\n`);
-  eq(Math.round(impliedOpen(LV.PDC, GIFT)), 25915);
-  eq(r.expected, "bull");
-  for (const s of ["🌅 PRE-MARKET · Mon 23 Nov", "NIFTY Fri 20 Nov: 25,801 (+120 · +0.47%)", "Range 25,345 – 25,809 · closed near the high",
-    "GIFT Nifty 26,120 (+116 · +0.44%) at 08:44", "→ Nifty may open near 25,915 (gap up ~115)", "🟢 EXPECTED BIAS: BULLISH — that open would be above the CPR zone",
-    "▶️ 25,915  likely open", "Upstox: ⏳ not approved yet"]) ok(r.text.includes(s), `missing: ${s}\n${r.text}`);
-  const n = premarketReport({ today: "2026-11-23", prevDate: "2026-11-20", lv: LV, prev: PREV, prevChg: null, vix: null, sectors: null, gift: null, fii: null, login: true });
-  eq(n.expected, null);
-  ok(n.text.includes("GIFT Nifty: n/a") && n.text.includes("Upstox: ✅ logged in") && !n.text.includes("▶️"));
+  eq([r.bias, r.source, r.open], ["none", "preopen", 25700]);
+  for (const s of ["🌅 MORNING · Mon 23 Nov", "NIFTY Fri 20 Nov: 25,801 (+120 · +0.47%) · range 25,345 – 25,809 · closed near the high",
+    "Opens ~25,700 · gap down −101 (−0.39%)", "Opens between Pivot 25,652 and CPR top 25,726", "⚪ If it stays here: NO TRADE ZONE — inside the CPR zone",
+    "▶️ 25,700  opens", "🔓 F&O unlocked for today.", "Confirmed bias at 09:20."]) ok(r.text.includes(s), `missing: ${s}\n${r.text}`);
+  ok(!r.text.includes("GIFT") && !r.text.includes("not logged in") && !r.text.includes("hint"), r.text);
 });
 
-Deno.test("09:09 pre-open: gap, where it opens, bias if it holds", () => {
-  const r = preopenMessage({ today: "2026-11-23", lv: LV, price: 25700, vix: null, expected: "bull" });
+Deno.test("09:09 morning brief without Upstox: GIFT line + not-logged-in line", () => {
+  const r = morningBrief({ today: "2026-11-23", prevDate: "2026-11-20", lv: LV, prev: PREV, prevChg: null, price: null, gift: GIFT,
+    vix: null, sectors: null, fii: null, login: false });
   if (SHOW) console.log(`\n${r.text}\n`);
-  eq(r.bias, "none");
-  ok(r.text.includes("Nifty opens ~25,700 · gap down −101 (−0.39%) vs Fri close 25,801"), r.text);
-  ok(r.text.includes("Opens between Pivot 25,652 and CPR top 25,726"), r.text);
-  ok(r.text.includes("⚪ If it stays here: NO TRADE ZONE — inside the CPR zone (08:45 expected BULLISH)"), r.text);
-  ok(preopenMessage({ today: "2026-11-23", lv: LV, price: null, vix: null, expected: null }).text.includes("isn't available yet"));
+  eq(Math.round(impliedOpen(LV.PDC, GIFT)), 25915);
+  eq([r.bias, r.source], ["bull", "gift"]);
+  for (const s of ["GIFT Nifty +116 (+0.44%) → may open near 25,915 (gap up ~115)", "▶️ 25,915  likely open", "⚠️ Upstox not logged in — approve it for the 09:20 plan"])
+    ok(r.text.includes(s), `missing: ${s}\n${r.text}`);
+  const n = morningBrief({ today: "2026-11-23", prevDate: "2026-11-20", lv: LV, prev: PREV, prevChg: null, price: null, gift: null, vix: null, sectors: null, fii: null, login: false });
+  eq(n.bias, null);
+  ok(n.text.includes("Opening price not available yet.") && !n.text.includes("▶️"), n.text);
 });
 
 Deno.test("09:20 plan: same bias rule, ladder, fits a photo caption", () => {
@@ -68,7 +68,7 @@ Deno.test("level verdicts", () => {
   eq(levelVerdict("sup", "S1", 25880, { ...d, c: 25850 }), "Support S1 25,880 → broke ✗ (closed below)");
 });
 
-Deno.test("16:00 post-market: close, scorecard, your day, next day's ladder, data line", () => {
+Deno.test("16:00 evening: your day first, close, scorecard, next day's ladder, data line", () => {
   const day = { o: 25850, h: 25990, l: 25790, c: 25900 };
   const score = scoreDay(LV, 25854.65, 25910, "bull", 99.4);
   eq([score.res?.name, score.sup?.name, score.bias920], ["R1", "Fri high", "bull"]);
@@ -76,8 +76,8 @@ Deno.test("16:00 post-market: close, scorecard, your day, next day's ladder, dat
   const text = postMarket({ today: "2026-11-23", day, chg: 99.4, vix: { last: 14.1, chg: -0.3, pct: -2.08 }, sectors: SECT, score,
     yourDay: ["Upstox +₹1,152 (3 trades) · Practice −₹200 (1)"], next: "2026-11-25", nextLv: next, skipped: ["Tue 24 Nov"], data: "ok" });
   if (SHOW) console.log(`\n${text}\n`);
-  for (const s of ["🌇 POST-MARKET · Mon 23 Nov", "NIFTY 25,900 (+99 · +0.39%)", "Open 25,850 · High 25,990 · Low 25,790 · closed mid-range",
-    "08:45 expected BULLISH → day +99 ✓", "09:20 BULLISH at 25,855 → 15:15 25,910: +55 pts ✓", "Resistance R1 25,958 → held ✓",
+  for (const s of ["🌇 EVENING · Mon 23 Nov", "NIFTY 25,900 (+99 · +0.39%)", "Open 25,850 · High 25,990 · Low 25,790 · closed mid-range",
+    "Opening bias BULLISH → day +99 ✓", "09:20 BULLISH at 25,855 → 15:15 25,910: +55 pts ✓", "Resistance R1 25,958 → held ✓",
     "Support Fri high 25,809 → held ✓", "YOUR DAY", "NEXT: Wed 25 Nov  (Tue 24 Nov: market holiday)", "25,900  today's close", "(near today's close)", "✅ Data complete"])
     ok(text.includes(s), `missing: ${s}\n${text}`);
   ok(postMarket({ today: "2026-11-23", day, chg: null, vix: null, sectors: null, score: null, yourDay: [], next: null, nextLv: null, skipped: [], data: "error" })
@@ -91,4 +91,15 @@ Deno.test("GIFT Nifty: near-month NIFTY future from NSE IX's derivatives watch",
     { ltp: 26113, prev_close: 26004.5, chg: 108.5, pct: 0.42, ts: "09-Dec-2026 18:42:30" });
   eq(parseGift({ data: [] }), null);
   eq(parseGift(null), null);
+});
+
+import { splitText } from "../functions/_shared/notify.ts";
+Deno.test("evening: your day comes before the market; long Telegram text splits at line breaks", () => {
+  const day = { o: 25850, h: 25990, l: 25790, c: 25900 };
+  const t = postMarket({ today: "2026-11-23", day, chg: 99.4, vix: null, sectors: null, score: null, yourDay: ["1️⃣ REAL · Upstox +₹1,152"], next: null, nextLv: null, skipped: [], data: "ok" });
+  ok(t.indexOf("YOUR DAY") < t.indexOf("NIFTY 25,900"), t);
+  const long = Array.from({ length: 300 }, (_, i) => `line ${i} ${"x".repeat(20)}`).join("\n");
+  const parts = splitText(long);
+  ok(parts.length === 3 && parts.every((p) => p.length <= 4000) && parts.join("\n") === long);
+  eq(splitText("short"), ["short"]);
 });

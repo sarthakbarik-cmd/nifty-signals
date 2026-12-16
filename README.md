@@ -16,7 +16,7 @@ order/GTT endpoint appears in the code.
 - Rules exactly as approved in `PHASE3_RULES.md`; engine in `supabase/functions/_shared/strategy.ts`, scan in `scan.ts`.
 - `candle_scan` runs after every 15-min close (09:31 … 15:16 IST). Each decision is logged with its reason;
   setups are stored in `signals` (PENDING → TRIGGERED / CANCELLED, or SKIPPED with reason) and sent to Telegram.
-- Daily (Telegram): 08:30 Upstox approval request → tap Approve; 08:45 pre-market (yesterday, VIX, sectors, GIFT Nifty → expected bias, levels, FII); 09:05 reminder if not approved; 09:09 pre-open (opening price, gap); 09:20 plan (the bias that decides signals); 15-min scans; 15:45 data check (alerts only on problems); 16:00 post-market (close, VIX, sectors, scorecard, your day, next day's levels).
+- Daily (Telegram, 3 summaries since 16 Dec 2026): 09:09 morning brief (yesterday, opening price from the pre-open, VIX, sectors, levels, FII; a GIFT Nifty line only if Upstox isn't logged in, plus a line saying so; the guard's unlock note); 09:20 plan (the bias that decides signals); 16:00 evening report (your day — the 15:50 journal's day report — then close, scorecard, next day's levels). The 08:30 Upstox approval request is still sent (WhatsApp from Upstox), with a silent re-send at 09:05. Alerts (signals, research entries, guard) and error messages are unchanged; 15:45 data check alerts only on problems.
 
 ## Layout
 ```

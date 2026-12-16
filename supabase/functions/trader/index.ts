@@ -134,6 +134,13 @@ async function killSwitch(action: "DISABLE" | "ENABLE", only?: string[]) {
   return { changed: want, status: res.data };
 }
 
+/** Owner 16 Dec 2026 (fewer messages): before 09:09 the guard's morning note becomes a line in the 09:09 brief; later it's sent. */
+async function morningNote(date: string, hhmm: string, text: string) {
+  if (hhmm >= "09:09") return telegram(text);
+  const n = await cfg<{ date: string; lines: string[] }>("morning_note");
+  await setCfg("morning_note", { date, lines: [...(n?.date === date ? n.lines : []), text] });
+}
+
 /** Last minute the guard watcher and the Oracle executor stay live (F&O closes 15:45 from 7 Dec 2026; 5-min buffer). */
 const GUARD_END = "15:50";
 
@@ -167,7 +174,7 @@ async function guard() {
   if (lock && ml) {
     // monthly lock: stays locked until the next month; remind once a day
     if (ml.notified !== date) {
-      await telegram(`🔒 F&O stays locked for the rest of ${new Date(date + "T00:00:00Z").toLocaleString("en-IN", { month: "long" })} (${ml.reason === "MONTH_TARGET" ? "monthly target reached 🏆" : "the month fell to its profit floor — profit kept"}). Practice Desk is open. It unlocks on the first trading day of next month.`);
+      await morningNote(date, hhmm, `🔒 F&O stays locked for the rest of ${new Date(date + "T00:00:00Z").toLocaleString("en-IN", { month: "long" })} (${ml.reason === "MONTH_TARGET" ? "monthly target reached 🏆" : "the month fell to its profit floor — profit kept"}). Practice Desk is open. It unlocks on the first trading day of next month.`);
       await setCfg("month_lock", { ...ml, notified: date });
     }
   } else if (lock && ist(new Date(lock.locked_at)).date < date && now.getTime() - Date.parse(lock.locked_at) >= 12 * 3600_000) {
@@ -176,7 +183,7 @@ async function guard() {
       await db.from("app_config").delete().eq("key", "guard_lock");
       const c = await protectCfg(), F = (x: number) => x.toLocaleString("en-IN"), j = await journalContext(date), cap = dayCap(j.yday, c);
       const capTxt = cap < c.loss_limit ? `loss cap −₹${F(cap)} (good-day rule: 50% of yesterday's +₹${F(Math.round(j.yday ?? 0))})` : `loss cap −₹${F(cap)}`;
-      await telegram(`🔓 F&O unlocked for today${k.changed.length ? ` (${k.changed.join(", ")})` : ""}. Today's rules: ${capTxt} · per-trade stop −₹${F(c.trade_stop)} · max ${c.max_trades} trades · from +₹${F(c.target)} profit is protected at ${Math.round(c.floor_pct * 100)}% of the day's best. Month so far ${j.mtd >= 0 ? "+" : "−"}₹${F(Math.abs(Math.round(j.mtd)))} of +₹${F(c.month_target)}${monthFloor(j.mpeak, c) != null ? ` · month floor +₹${F(monthFloor(j.mpeak, c)!)}` : ""}.`);
+      await morningNote(date, hhmm, `🔓 F&O unlocked for today${k.changed.length ? ` (${k.changed.join(", ")})` : ""}. Today's rules: ${capTxt} · per-trade stop −₹${F(c.trade_stop)} · max ${c.max_trades} trades · from +₹${F(c.target)} profit is protected at ${Math.round(c.floor_pct * 100)}% of the day's best. Month so far ${j.mtd >= 0 ? "+" : "−"}₹${F(Math.abs(Math.round(j.mtd)))} of +₹${F(c.month_target)}${monthFloor(j.mpeak, c) != null ? ` · month floor +₹${F(monthFloor(j.mpeak, c)!)}` : ""}.`);
       await log("info", "Kill switch: morning unlock", { changed: k.changed });
       out.unlocked = k.changed;
     } catch (e) { await log("warn", `Morning unlock failed: ${(e as Error).message}`); out.unlock_error = (e as Error).message; }
@@ -413,14 +420,15 @@ async function journal(force = false) {
   await log("info", `journal ${date}: ${pnl >= 0 ? "+" : ""}${pnl}, ${trades.length} trades, ${orders} orders, ${candles} candle sets`, { row, trades: trades.length, orders, candles });
   // shadow plans (owner 10 Dec 2026): results only, shown in Reports → Shadow
   try { await saveShadow(date, date); } catch (e) { await log("warn", `shadow plans not saved: ${(e as Error).message}`); }
+  // owner 16 Dec 2026: the day report goes out inside the 16:00 evening message (api post_market), so only save it here
   let report: string | null = null;
-  try { report = await sendReport(date); } catch (e) { await log("error", `day report failed: ${(e as Error).message}`); }
+  try { report = await buildReport(date); await setCfg("day_report", { date, text: report }); } catch (e) { await log("error", `day report failed: ${(e as Error).message}`); }
   // last trading day of the month: the monthly report (with the 50% invest reminder)
   let month: string | null = null;
   if (await isLastTradingDayOfMonth(date)) {
     try { month = await sendMonthReport(date.slice(0, 7)); } catch (e) { await log("error", `month report failed: ${(e as Error).message}`); }
   }
-  return { date, row, trades: trades.length, report_sent: Boolean(report), month_report_sent: Boolean(month) };
+  return { date, row, trades: trades.length, report_saved: Boolean(report), month_report_sent: Boolean(month) };
 }
 
 /** Shadow plans A/B/C for the real trades of [from, to] (per 1 lot, after close). Reads saved trades + candles only. */
@@ -475,8 +483,13 @@ async function saveOrders(date: string): Promise<number> {
   return rows.length;
 }
 
-/** End-of-day report: 1) real Upstox (journal), 2) paper strategies, 3) Practice Desk. */
+/** End-of-day report: 1) real Upstox (journal), 2) paper strategies, 3) Practice Desk. Sent (manual "report" action). */
 async function sendReport(date: string): Promise<string> {
+  const text = await buildReport(date);
+  await telegram(text);
+  return text;
+}
+async function buildReport(date: string): Promise<string> {
   const c = await protectCfg(), m0 = date.slice(0, 7) + "-01";
   const [{ data: day }, { data: trades }, { data: monthRows }, { data: trToday }] = await Promise.all([
     db.from("real_days").select("*").eq("date", date).maybeSingle(),
@@ -497,7 +510,6 @@ async function sendReport(date: string): Promise<string> {
       sigToday: ((sigRows ?? []) as any[]).filter((x) => x.date === date), sigMonth: (sigRows ?? []) as any,
       sigNote: sigNote?.date === date ? sigNote : null },
     { rows: prac as any, balance: practiceAccount(await accountTrades(r), r).balance });
-  await telegram(text);
   return text;
 }
 

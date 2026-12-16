@@ -1,4 +1,4 @@
-// Daily Nifty briefs (pure). Owner approved 9 Dec 2026: Nifty only · 08:45 pre-market · 09:09 pre-open ·
+// Daily Nifty briefs (pure). Owner approved 9 Dec 2026, trimmed 16 Dec 2026: Nifty only · 09:09 morning brief ·
 // 09:20 plan (bias still decided at 09:20, rules unchanged) · 16:00 post-market with a scorecard.
 // Plain text (no Telegram markup). Levels are shown as one ladder, highest first, with the price marked.
 import type { LevelsDoc } from "./jobs.ts";
@@ -80,60 +80,46 @@ export function closeWhere(d: Ohlc): string {
 /** Nifty's likely open from GIFT Nifty's move since its own previous close (GIFT is a future, so only its move is used). */
 export const impliedOpen = (pdc: number, g: Gift) => pdc * (g.ltp / g.prev_close);
 
-// ------------------------------------------------------------------ 08:45 pre-market
-export interface PremarketIn {
+// ------------------------------------------------------------------ 09:09 morning brief
+// Owner 16 Dec 2026 ("fewer messages"): the 08:30 / 08:45 / 09:00 / 09:05 / 09:09 messages are now this one, at 09:09.
+// The opening price comes from Nifty's pre-open; GIFT Nifty is shown only when that price isn't available (Upstox not logged in).
+export interface MorningIn {
   today: string; prevDate: string; lv: LevelsWithOi; prev: Ohlc; prevChg: number | null;
-  vix: Move | null; sectors: Sector[] | null; gift: Gift | null; fii: string | null; login: boolean;
-  cpr?: { narrow?: number; wide?: number };
+  price: number | null; gift: Gift | null; vix: Move | null; sectors: Sector[] | null; fii: string | null;
+  login: boolean; notes?: string[]; cpr?: { narrow?: number; wide?: number };
 }
-export function premarketReport(x: PremarketIn): { text: string; expected: Bias | null; implied: number | null } {
+const gapWord = (gap: number) => (Math.abs(gap) < 20 ? "flat" : gap > 0 ? "gap up" : "gap down");
+export function morningBrief(x: MorningIn): { text: string; bias: Bias | null; open: number | null; source: "preopen" | "gift" | null } {
   const ps = dayShort(x.prevDate);
   const chg = x.prevChg != null ? ` (${P(x.prevChg)} · ${pct((x.prevChg / (x.prev.c - x.prevChg)) * 100)})` : "";
-  const lines = [
-    `🌅 PRE-MARKET · ${dayLabel(x.today)}`, LINE,
-    `NIFTY ${dayLabel(x.prevDate)}: ${F(x.prev.c)}${chg}`,
-    `Range ${F(x.prev.l)} – ${F(x.prev.h)} · ${closeWhere(x.prev)}`,
-    vixLine(x.vix), sectorLine(x.sectors), LINE,
-  ];
-  let expected: Bias | null = null, implied: number | null = null;
-  if (x.gift) {
-    implied = impliedOpen(x.lv.PDC, x.gift);
-    const b = biasOf(x.lv, implied);
-    expected = b.bias;
-    const gap = implied - x.lv.PDC;
-    lines.push(`GIFT Nifty ${F(x.gift.ltp)} (${P(x.gift.chg)} · ${pct(x.gift.pct)}) at ${x.gift.ts.slice(-8, -3)}`,
-      `→ Nifty may open near ${F(implied)} (${Math.abs(gap) < 20 ? "flat" : gap > 0 ? `gap up ~${F(gap)}` : `gap down ~${F(-gap)}`})`,
-      `${BIAS_ICON[b.bias]} EXPECTED BIAS: ${BIAS_WORD[b.bias]} — that open would be ${b.where}`);
-  } else {
-    lines.push("GIFT Nifty: n/a — no expected bias this morning");
+  const lines = [`🌅 MORNING · ${dayLabel(x.today)}`, LINE,
+    `NIFTY ${dayLabel(x.prevDate)}: ${F(x.prev.c)}${chg} · range ${F(x.prev.l)} – ${F(x.prev.h)} · ${closeWhere(x.prev)}`];
+  let open: number | null = null, source: "preopen" | "gift" | null = null;
+  if (x.price != null) {
+    open = x.price; source = "preopen";
+    const gap = x.price - x.lv.PDC;
+    lines.push(`Opens ~${F(x.price)} · ${gapWord(gap)} ${P(gap)} (${pct((gap / x.lv.PDC) * 100)})`);
+  } else if (x.gift) {
+    open = impliedOpen(x.lv.PDC, x.gift); source = "gift";
+    const gap = open - x.lv.PDC;
+    lines.push(`GIFT Nifty ${P(x.gift.chg)} (${pct(x.gift.pct)}) → may open near ${F(open)} (${Math.abs(gap) < 20 ? "flat" : `${gapWord(gap)} ~${F(Math.abs(gap))}`})`);
+  } else lines.push("Opening price not available yet.");
+  let bias: Bias | null = null;
+  if (open != null) {
+    const all = levelItems(x.lv, ps), o = open;
+    const above = all.filter((l) => l.v > o).at(-1), below = all.find((l) => l.v <= o);
+    if (above && below) lines.push(`Opens between ${below.name} ${F(below.v)} and ${above.name} ${F(above.v)}`);
+    const b = biasOf(x.lv, open); bias = b.bias;
+    lines.push(`${BIAS_ICON[b.bias]} If it stays here: ${BIAS_WORD[b.bias]} — ${b.where}`);
   }
-  lines.push("Confirmed bias at 09:20 from the live price.", LINE, "LEVELS", ...ladder(x.lv, ps, implied != null ? { price: implied, label: "likely open" } : null),
+  lines.push(vixLine(x.vix), sectorLine(x.sectors), LINE, "LEVELS",
+    ...ladder(x.lv, ps, open != null ? { price: open, label: source === "preopen" ? "opens" : "likely open" } : null),
     stayOut(x.lv, ps), cprWidthLine(x.lv, x.cpr?.narrow, x.cpr?.wide));
   if (x.fii) lines.push(LINE, x.fii);
-  lines.push(LINE, x.login ? "Upstox: ✅ logged in" : "Upstox: ⏳ not approved yet — approve it for the 09:09 opening update");
-  return { text: lines.join("\n"), expected, implied };
-}
-
-// ------------------------------------------------------------------ 09:09 pre-open
-export interface PreopenIn { today: string; lv: LevelsWithOi; price: number | null; vix: Move | null; expected: Bias | null }
-export function preopenMessage(x: PreopenIn): { text: string; bias: Bias | null } {
-  const ps = dayShort(x.lv.based_on);
-  if (x.price == null) return { text: `🔔 PRE-OPEN · ${dayLabel(x.today)}\nThe opening price isn't available yet. The 09:20 plan follows as usual.`, bias: null };
-  const gap = x.price - x.lv.PDC, b = biasOf(x.lv, x.price);
-  const all = levelItems(x.lv, ps);
-  const above = all.filter((l) => l.v > x.price!).at(-1), below = all.find((l) => l.v <= x.price!);
-  const where = above && below ? `between ${below.name} ${F(below.v)} and ${above.name} ${F(above.v)}`
-    : above ? `below everything — next level ${above.name} ${F(above.v)}` : below ? `above everything — last level ${below.name} ${F(below.v)}` : "";
-  const vs = x.expected == null ? "" : x.expected === b.bias ? ` (same as 08:45 ✓)` : ` (08:45 expected ${BIAS_WORD[x.expected]})`;
-  const lines = [
-    `🔔 PRE-OPEN · ${dayLabel(x.today)}`,
-    `Nifty opens ~${F(x.price)} · ${Math.abs(gap) < 20 ? "flat" : gap > 0 ? "gap up" : "gap down"} ${P(gap)} (${pct((gap / x.lv.PDC) * 100)}) vs ${ps} close ${F(x.lv.PDC)}`,
-    `Opens ${where}`,
-    `${BIAS_ICON[b.bias]} If it stays here: ${BIAS_WORD[b.bias]} — ${b.where}${vs}`,
-  ];
-  if (x.vix) lines.push(vixLine(x.vix));
+  const tail = [...(x.notes ?? []), ...(x.login ? [] : ["⚠️ Upstox not logged in — approve it for the 09:20 plan"])];
+  if (tail.length) lines.push(LINE, ...tail);
   lines.push("Confirmed bias at 09:20.");
-  return { text: lines.join("\n"), bias: b.bias };
+  return { text: lines.filter((l) => l !== "").join("\n"), bias, open, source };
 }
 
 // ------------------------------------------------------------------ 09:20 plan
@@ -188,8 +174,7 @@ export function scoreDay(lv: LevelsWithOi, p920: number | null, p1515: number | 
 export function scoreLines(s: Score, d: Ohlc): string[] {
   const out: string[] = [];
   const dir = (b: Bias, mv: number) => (b === "none" ? "" : (b === "bull") === (mv > 0) ? " ✓" : " ✗");
-  if (s.expected && s.dayChg != null) out.push(`08:45 expected ${BIAS_WORD[s.expected]} → day ${P(s.dayChg)}${dir(s.expected, s.dayChg)}`);
-  else out.push("08:45 expected bias: none (no GIFT Nifty)");
+  if (s.expected && s.dayChg != null) out.push(`Opening bias ${BIAS_WORD[s.expected]} → day ${P(s.dayChg)}${dir(s.expected, s.dayChg)}`);
   if (s.bias920 && s.p920 != null && s.p1515 != null) {
     const mv = s.p1515 - s.p920;
     out.push(s.bias920 === "none" ? `09:20 NO TRADE ZONE at ${F(s.p920)} → 15:15 ${F(s.p1515)} (${P(mv)})`
@@ -207,14 +192,13 @@ export interface PostIn {
 }
 export function postMarket(x: PostIn): string {
   const chg = x.chg != null ? ` (${P(x.chg)} · ${pct((x.chg / (x.day.c - x.chg)) * 100)})` : "";
-  const lines = [
-    `🌇 POST-MARKET · ${dayLabel(x.today)}`, LINE,
-    `NIFTY ${F(x.day.c)}${chg}`,
-    `Open ${F(x.day.o)} · High ${F(x.day.h)} · Low ${F(x.day.l)} · ${closeWhere(x.day)}`,
-    vixLine(x.vix), sectorLine(x.sectors),
-  ];
-  if (x.score) lines.push(LINE, "SCORECARD", ...scoreLines(x.score, x.day));
+  // owner 16 Dec 2026: one evening message — your day first (the 15:50 day report), then the market and tomorrow
+  const lines = [`🌇 EVENING · ${dayLabel(x.today)}`];
   if (x.yourDay.length) lines.push(LINE, "YOUR DAY", ...x.yourDay);
+  lines.push(LINE, `NIFTY ${F(x.day.c)}${chg}`,
+    `Open ${F(x.day.o)} · High ${F(x.day.h)} · Low ${F(x.day.l)} · ${closeWhere(x.day)}`,
+    vixLine(x.vix), sectorLine(x.sectors));
+  if (x.score) lines.push(LINE, "SCORECARD", ...scoreLines(x.score, x.day));
   if (x.next && x.nextLv) {
     lines.push(LINE, `NEXT: ${dayLabel(x.next)}${x.skipped.length ? `  (${x.skipped.join(", ")}: market holiday)` : ""}`,
       ...ladder(x.nextLv, "today's", null), stayOut(x.nextLv, "today's"), cprWidthLine(x.nextLv, x.cpr?.narrow, x.cpr?.wide),

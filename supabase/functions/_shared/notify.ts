@@ -8,12 +8,33 @@ function keyboard(buttonUrl?: string | null) {
     : undefined;
 }
 
+/** Splits text over Telegram's 4,096-character limit at line breaks (pieces of at most `max`). */
+export function splitText(text: string, max = 4000): string[] {
+  if (text.length <= max) return [text];
+  const out: string[] = [];
+  let cur = "";
+  for (const line of text.split("\n")) {
+    const add = cur ? `${cur}\n${line}` : line;
+    if (add.length <= max) { cur = add; continue; }
+    if (cur) out.push(cur);
+    cur = line.length > max ? line.slice(0, max) : line;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
 export async function sendTelegram(
   botToken: string | undefined, chatId: string | undefined, text: string, buttonUrl?: string | null, f: Fetch = fetch,
 ): Promise<boolean> {
   if (!botToken || !chatId) {
     console.warn("Telegram not configured; message not sent:", text.slice(0, 200));
     return false;
+  }
+  const parts = splitText(text);
+  if (parts.length > 1) {
+    let ok = true;
+    for (let i = 0; i < parts.length; i++) ok = (await sendTelegram(botToken, chatId, parts[i], i === parts.length - 1 ? buttonUrl : null, f)) && ok;
+    return ok;
   }
   try {
     const r = await f(`https://api.telegram.org/bot${botToken}/sendMessage`, {

@@ -5,7 +5,7 @@
 //   • dashboard: Authorization: Bearer <owner's Supabase JWT>        -> every action below
 //
 // Actions: premarket_check | daily_levels | request_token | test_telegram | login_url | backfill {from,to}
-//          | premarket_report (08:45) | token_reminder (09:05) | preopen (09:09) | post_market (16:00)  — owner 9 Dec 2026
+//          | token_reminder (09:05, silent resend) | preopen (09:09 morning brief) | post_market (16:00 evening report)  — owner 9 / 16 Dec 2026
 //          | refresh_premarket | today_candles | status   (Phase 4 scan/tracking live in the `paper` function)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { buildChartSvg } from "../_shared/chart.ts";
@@ -13,7 +13,7 @@ import { fetchParticipantOi, fiiLines, type PartRow } from "../_shared/fii.ts";
 import * as jobs from "../_shared/jobs.ts";
 import type { ExpiryCache } from "../_shared/levels.ts";
 import { BADGE, dayLabel, dayShort, eveningReport, type LevelsWithOi } from "../_shared/messages.ts";
-import { type Move, type Ohlc, planMessage, postMarket, premarketReport, preopenMessage, scoreDay, SECTORS, type Sector, VIX_KEY } from "../_shared/briefs.ts";
+import { morningBrief, type Move, type Ohlc, planMessage, postMarket, scoreDay, SECTORS, type Sector, VIX_KEY } from "../_shared/briefs.ts";
 import { fetchGift } from "../_shared/gift.ts";
 import { maxOiStrikes, selectExpiries } from "../_shared/levels.ts";
 import { sendTelegram, sendTelegramPhoto } from "../_shared/notify.ts";
@@ -88,7 +88,7 @@ async function sendEvening(store: SupabaseStore, report: Parameters<typeof eveni
   return { chart: Boolean(png), chars: text.length };
 }
 
-/** Samples of every daily brief (16:00, 08:45, 09:09, 09:20), marked TEST, from the latest stored data. */
+/** Samples of every daily brief (16:00, 09:09, 09:20), marked TEST, from the latest stored data. */
 async function testTelegram(store: SupabaseStore): Promise<Record<string, unknown>> {
   const today = todayIst();
   const lv = await store.getLevelsFull({ onOrBefore: today });
@@ -105,7 +105,7 @@ async function requestToken(store: SupabaseStore, by: TokenRequestState["by"]) {
   return await startTokenRequest(store, env("UPSTOX_API_KEY"), env("UPSTOX_API_SECRET"), by);
 }
 
-/** 08:45 IST on trading days: send the approval request so the token is ready before 09:20. */
+/** 08:30 IST on trading days: send the approval request so the token is ready before 09:20. */
 async function scheduledTokenRequest(store: SupabaseStore): Promise<Record<string, unknown>> {
   const today = todayIst();
   const holidays = await jobs.resolveHolidays(new UpstoxClient(null), store, today);
@@ -113,7 +113,7 @@ async function scheduledTokenRequest(store: SupabaseStore): Promise<Record<strin
   const app = await store.app();
   try {
     const r = await requestToken(store, "schedule");
-    if (r.sent) await telegram(`📲 Good morning! Approve the Upstox request on your phone (Upstox app or WhatsApp) to start today's signals.\nOr log in on the dashboard: ${app.dashboard_url ?? ""}`);
+    // owner 16 Dec 2026: no Telegram for the login request — Upstox itself sends the WhatsApp; 09:09 says if still not logged in
     return r;
   } catch (e) {
     await store.log("token_request", "error", (e as Error).message);
@@ -165,7 +165,7 @@ async function premarketCheck(store: SupabaseStore): Promise<Record<string, unkn
     return { token: false, detail, resent };
   }
   const res = await jobs.runPremarket(client, store, today, holidays, await settingsBand(store));
-  await sendMorning(store, today, res, res.oi_spot, res.instruments); // FII block moved to the 08:45 pre-market report (9 Dec 2026)
+  await sendMorning(store, today, res, res.oi_spot, res.instruments); // FII block is in the 09:09 morning brief
   return { token: true, maxCallOI: res.maxCallOI, maxPutOI: res.maxPutOI, trade_expiry: res.instruments.trade_expiry, lot_size: res.instruments.lot_size };
 }
 
@@ -211,57 +211,50 @@ async function tradingToday(store: SupabaseStore) {
   return { today, holidays, trading: isTradingDay(today, holidays) };
 }
 
-/** 08:45: yesterday's close, VIX, sectors, GIFT Nifty → likely open → expected bias, ladder, FII, login status. */
-async function premarketReportJob(store: SupabaseStore, test = false): Promise<Record<string, unknown>> {
-  const { today, holidays, trading } = await tradingToday(store);
-  if (!trading && !test) return { skipped: "not a trading day" };
-  const lv = test ? await store.getLevelsFull({ onOrBefore: nextTradingDay(today, holidays) }) : await store.getLevelsFull({ date: today });
-  const day = lv?.date ?? today, prev = lv?.based_on ?? prevTradingDay(today, holidays);
-  const [pd, pd2, eod] = await Promise.all([store.getDaily(prev), store.getDaily(prevTradingDay(prev, holidays)), eodRow(store, prev)]);
-  if (!lv || !pd) {
-    if (!test) await telegram(`🌅 Pre-market: today's levels are missing (yesterday's 15:45 job didn't finish). The 09:20 plan will recompute them.`);
-    return { levels: false };
-  }
-  let gift = null;
-  try { gift = await fetchGift(); } catch (e) { await store.log("premarket_report", "warn", `GIFT Nifty not read: ${(e as Error).message}`); }
-  const r = premarketReport({ today: day, prevDate: prev, lv, prev: pd, prevChg: pd2 ? pd.c - pd2.c : null, vix: eod?.vix ?? null,
-    sectors: eod?.sectors ?? null, gift, fii: await fiiContext(store, prev, holidays), login: Boolean(await store.getValidToken()), cpr: await cprCfg(store) });
-  await telegram((test ? "🧪 TEST (sample of the 08:45 message)\n\n" : "") + r.text);
-  if (!test) await saveEod(store, day, { expected: { bias: r.expected, implied: r.implied, gift } });
-  return { expected: r.expected, implied: r.implied, gift: Boolean(gift) };
-}
-
-/** 09:05: one more nudge if Upstox still isn't approved. */
+/** 09:05: re-send the approval request if Upstox still isn't approved (silent — the 09:09 brief says so). */
 async function tokenReminder(store: SupabaseStore): Promise<Record<string, unknown>> {
   const { trading } = await tradingToday(store);
   if (!trading) return { skipped: "not a trading day" };
   if (await store.getValidToken()) return { token: true };
   let resent = false;
   try { resent = (await requestToken(store, "reminder")).sent; } catch (e) { await store.log("token_request", "warn", (e as Error).message); }
-  const app = await store.app();
-  await telegram(`⏰ Upstox still not approved.${resent ? " I've sent the request to your phone again (Upstox app / WhatsApp)." : ""} Approve it before 09:20 for today's plan.\nOr log in on the dashboard: ${app.dashboard_url ?? ""}`);
   return { token: false, resent };
 }
 
-/** 09:09: Nifty's opening price from the pre-open session, the gap and where it opens. */
-async function preopenJob(store: SupabaseStore, test = false): Promise<Record<string, unknown>> {
+/** 09:09 morning brief (owner 16 Dec 2026): yesterday, the opening price from the pre-open (GIFT Nifty only without Upstox),
+ *  VIX, sectors, levels, FII, the guard's morning note and a line if Upstox isn't logged in. One message. */
+async function morningJob(store: SupabaseStore, test = false): Promise<Record<string, unknown>> {
   const { today, holidays, trading } = await tradingToday(store);
   if (!trading && !test) return { skipped: "not a trading day" };
-  const token = await store.getValidToken();
-  if (!token) { await store.log("preopen", "info", "skipped: Upstox not approved"); return { token: false }; }
   const lv = test ? await store.getLevelsFull({ onOrBefore: nextTradingDay(today, holidays) }) : await store.getLevelsFull({ date: today });
-  if (!lv) return { levels: false };
-  const q = await new UpstoxClient(token).quotes([NIFTY, VIX_KEY]);
-  const n = q[NIFTY];
-  await store.log("preopen", "info", "quote at pre-open", { nifty: n ?? null, vix: q[VIX_KEY] ?? null });
-  const price = !test && n && n.chg !== 0 ? n.last : test ? lv.PDC + 60 : null; // unchanged from the close = not opened yet
-  const expected = ((await eodRow(store, lv.date))?.expected?.bias ?? null);
-  const m = preopenMessage({ today: lv.date, lv, price, vix: test ? null : toMove(q[VIX_KEY]), expected });
-  await telegram((test ? "🧪 TEST (sample of the 09:09 message — made-up opening price)\n\n" : "") + m.text);
-  return { price, bias: m.bias };
+  const day = lv?.date ?? today, prev = lv?.based_on ?? prevTradingDay(today, holidays);
+  const [pd, pd2, eod] = await Promise.all([store.getDaily(prev), store.getDaily(prevTradingDay(prev, holidays)), eodRow(store, prev)]);
+  const token = await store.getValidToken();
+  if (!lv || !pd) {
+    if (!test) await telegram(`🌅 Morning: today's levels are missing (yesterday's 15:45 job didn't finish). The 09:20 plan will recompute them.${token ? "" : "\n⚠️ Upstox not logged in — approve it for the 09:20 plan"}`);
+    return { levels: false };
+  }
+  let price: number | null = null, vix: Move | null = eod?.vix ?? null;
+  if (token) {
+    try {
+      const q = await new UpstoxClient(token).quotes([NIFTY, VIX_KEY]);
+      const n = q[NIFTY];
+      await store.log("preopen", "info", "quote at pre-open", { nifty: n ?? null, vix: q[VIX_KEY] ?? null });
+      price = test ? lv.PDC + 60 : n && n.chg !== 0 ? n.last : null; // unchanged from the close = not opened yet
+      vix = toMove(q[VIX_KEY]) ?? vix;
+    } catch (e) { await store.log("preopen", "warn", `pre-open quote not read: ${(e as Error).message}`); }
+  }
+  let gift = null;
+  if (price == null) try { gift = await fetchGift(); } catch (e) { await store.log("preopen", "warn", `GIFT Nifty not read: ${(e as Error).message}`); }
+  const note = await store.getConfig<{ date: string; lines: string[] }>("morning_note");
+  const r = morningBrief({ today: day, prevDate: prev, lv, prev: pd, prevChg: pd2 ? pd.c - pd2.c : null, price, gift, vix, sectors: eod?.sectors ?? null,
+    fii: await fiiContext(store, prev, holidays), login: Boolean(token), notes: note?.date === day ? note.lines : [], cpr: await cprCfg(store) });
+  await telegram((test ? "🧪 TEST (sample of the 09:09 morning brief)\n\n" : "") + r.text);
+  if (!test) await saveEod(store, day, { expected: { bias: r.bias, implied: r.open, source: r.source, gift } });
+  return { price, bias: r.bias, source: r.source };
 }
 
-/** "Your day" lines for 16:00 (details stay in the 15:50 report). */
+/** Short "your day" lines — fallback for 16:00 when the 15:50 journal saved no day report. */
 async function yourDay(store: SupabaseStore, date: string): Promise<string[]> {
   const [{ data: rd }, { data: rt }, { data: pr }, { data: sa }, { data: rc }] = await Promise.all([
     store.db.from("real_days").select("pnl").eq("date", date).maybeSingle(),
@@ -284,20 +277,26 @@ async function yourDay(store: SupabaseStore, date: string): Promise<string[]> {
     const c = filled.reduce((a, x) => a + Number(x.sim?.c?.pnl_lot ?? 0), 0);
     out.push(`Research: ${r.length} call${r.length === 1 ? "" : "s"} · ${filled.length} entered (paper)${filled.length ? ` · intraday ${rsx(c)}/lot` : ""}`);
   }
-  out.push("Full details: the 15:50 day report.");
   return out;
 }
 
-/** 16:00: close, VIX, sectors, scorecard, your day, tomorrow's ladder + chart, data line. Saves VIX/sectors/OI for 08:45. */
+/** 16:00: close, VIX, sectors, scorecard, your day, tomorrow's ladder + chart, data line, with the 15:50 day report. Saves VIX/sectors/OI for 09:09. */
 async function postMarketJob(store: SupabaseStore, test = false): Promise<Record<string, unknown>> {
   const { today: t0, holidays, trading } = await tradingToday(store);
   if (!trading && !test) return { skipped: "not a trading day" };
   const token = await store.getValidToken();
-  if (!token) { await store.log("post_market", "warn", "skipped: Upstox not logged in (15:45 already alerted)"); return { token: false }; }
+  // owner 16 Dec 2026: the 15:50 day report is part of this message (saved by the journal, not sent then)
+  const saved = test ? null : await store.getConfig<{ date: string; text: string }>("day_report");
+  const report = saved?.date === t0 ? saved.text : null;
+  if (!token) {
+    await store.log("post_market", "warn", "market part skipped: Upstox not logged in (15:45 already alerted)");
+    if (report) await telegram(report);
+    return { token: false, day_report: Boolean(report) };
+  }
   const today = test && !(await store.getDaily(t0)) ? prevTradingDay(t0, holidays) : t0;
   const client = new UpstoxClient(token);
   const daily = await store.getDaily(today);
-  if (!daily) { await telegram(`🌇 Post-market report skipped: today's candles weren't saved (see the 15:45 alert).`); return { daily: false }; }
+  if (!daily) { await telegram(`${report ? report + "\n\n" : ""}🌇 Market part skipped: today's candles weren't saved (see the 15:45 alert).`); return { daily: false }; }
   const prevD = await store.getDaily(prevTradingDay(today, holidays));
   const chg = prevD ? daily.c - prevD.c : null;
   let vix: Move | null = null, sectors: Sector[] | null = null;
@@ -326,7 +325,7 @@ async function postMarketJob(store: SupabaseStore, test = false): Promise<Record
   for (let d = addDays(today, 1); d < next; d = addDays(d, 1)) if (weekday(d) < 5) skipped.push(dayLabel(d));
   const check = await store.getCheck(today);
   const day: Ohlc = { o: daily.o, h: daily.h, l: daily.l, c: daily.c };
-  const text = (test ? "🧪 TEST (sample of the 16:00 message)\n\n" : "") + postMarket({ today, day, chg, vix, sectors, score, yourDay: await yourDay(store, today),
+  const text = (test ? "🧪 TEST (sample of the 16:00 message)\n\n" : "") + postMarket({ today, day, chg, vix, sectors, score, yourDay: report ? report.split("\n").slice(1).join("\n").trim().split("\n") : await yourDay(store, today),
     next, nextLv, skipped, data: (check?.status as "ok" | "warn" | "error" | undefined) ?? null, cpr: await cprCfg(store) });
   let png: Uint8Array | null = null;
   if (nextLv) {
@@ -340,10 +339,10 @@ async function postMarketJob(store: SupabaseStore, test = false): Promise<Record
   return { vix: Boolean(vix), sectors: sectors?.length ?? 0, next, score: Boolean(score) };
 }
 
-/** Samples of the 16:00 / 08:45 / 09:09 messages, marked TEST. Saves only market data (VIX, sectors, closing OI), never messages state. */
+/** Samples of the 16:00 / 09:09 messages, marked TEST. Saves only market data (VIX, sectors, closing OI), never messages state. */
 async function testBriefs(store: SupabaseStore): Promise<Record<string, unknown>> {
-  const post = await postMarketJob(store, true); // first: it saves today's VIX / sectors / closing OI that 08:45 reads
-  return { post, premarket: await premarketReportJob(store, true), preopen: await preopenJob(store, true) };
+  const post = await postMarketJob(store, true); // first: it saves today's VIX / sectors / closing OI that 09:09 reads
+  return { post, morning: await morningJob(store, true) };
 }
 
 async function runJob(store: SupabaseStore, name: string, fn: (s: SupabaseStore) => Promise<Record<string, unknown>>) {
@@ -413,9 +412,8 @@ Deno.serve(async (req) => {
       if (action === "daily_levels") return json(await runJob(store, action, dailyLevels));
       if (action === "test_telegram") return json(await testTelegram(store));
       if (action === "request_token") return json(await scheduledTokenRequest(store));
-      if (action === "premarket_report") return json(await runJob(store, action, (st) => premarketReportJob(st)));
       if (action === "token_reminder") return json(await runJob(store, action, tokenReminder));
-      if (action === "preopen") return json(await runJob(store, action, (st) => preopenJob(st)));
+      if (action === "preopen") return json(await runJob(store, action, (st) => morningJob(st)));
       if (action === "post_market") return json(await runJob(store, action, (st) => postMarketJob(st)));
       if (action === "test_briefs") return json(await testBriefs(store));
       throw new HttpError(400, `Unknown scheduled action: ${action}`);
