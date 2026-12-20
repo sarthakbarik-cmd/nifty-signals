@@ -27,11 +27,12 @@ export function payoffLine(label: string, p: Payoff): string {
     `${p.breakEvenPct != null ? ` · needs ${Math.round(p.breakEvenPct)}% to break even` : ""} · ${rs(p.perTrade)} per trade (${strength(p.n)})`;
 }
 
-/** Best and worst open P&L (₹) while the trade was held, from 1-min candles between the entry and exit minutes (inclusive). */
+/** Best and worst open P&L (₹) while the trade was held, from 1-min candles after the entry minute up to the exit minute.
+ *  The entry minute's candle also holds prices from before the fill, so it is left out; a trade inside one minute → null (too quick to measure). */
 export function excursion(t: CTrade, candles: Candle[] | null): { mfe: number; mae: number } | null {
   if (!candles?.length || !t.entry_at || !t.exit_at || t.entry_price == null || !t.qty) return null;
   const a = hhmm(t.entry_at), b = hhmm(t.exit_at);
-  const bars = candles.filter((c) => { const m = String(c.t).slice(11, 16); return m >= a && m <= b; });
+  const bars = candles.filter((c) => { const m = String(c.t).slice(11, 16); return m > a && m <= b; });
   if (!bars.length) return null;
   const hi = Math.max(...bars.map((c) => c.h)), lo = Math.min(...bars.map((c) => c.l)), q = Math.abs(t.qty), long = (t.side ?? "LONG") !== "SHORT";
   const best = (long ? hi - t.entry_price : t.entry_price - lo) * q, worst = (long ? lo - t.entry_price : t.entry_price - hi) * q;

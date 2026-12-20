@@ -1586,7 +1586,7 @@ function coRender() {
   $("co-count").textContent = `${CO.rows.length} trade${CO.rows.length === 1 ? "" : "s"}`;
   $("co-list").innerHTML = CO.rows.length ? CO.rows.map((t) => `<div class="ord"><span class="tm">${esc(new Date(t.date + "T12:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" }))}<br>${esc(String(t.entry_at ?? "").slice(11, 16))}</span>
       <div><div class="t">#${t.seq} ${esc(shSym(t.symbol))} · ${t.qty ?? ""} qty ${(t.flags ?? []).map((f) => `<span class="pill warn">${FL[f] ?? esc(f)}</span>`).join(" ")}</div>
-      <div class="m">${t.mfe_rs != null ? `best ${rs(t.mfe_rs)} · worst ${rs(t.mae_rs)}` : "no candles saved"}</div></div>
+      <div class="m">${t.mfe_rs != null ? `best ${rs(t.mfe_rs)} · worst ${rs(t.mae_rs)}` : "not measured (under a minute)"}</div></div>
       <div class="r"><b class="${(t.pnl ?? 0) >= 0 ? "up" : "down"}">${t.pnl != null ? rs(t.pnl) : "open"}</b></div></div>`).join("") : `<p class="hint">No real trades in this period.</p>`;
 }
 

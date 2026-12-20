@@ -13,7 +13,9 @@ Deno.test("payoff: 6 Dec baseline numbers", () => {
 Deno.test("excursion: best / worst open P&L between entry and exit minutes", () => {
   const c = [{ t: "2026-12-18T09:15:00+05:30", o: 100, h: 130, l: 90, c: 100 }, { t: "2026-12-18T09:16:00+05:30", o: 100, h: 112, l: 95, c: 110 },
     { t: "2026-12-18T09:17:00+05:30", o: 110, h: 118, l: 104, c: 105 }, { t: "2026-12-18T09:18:00+05:30", o: 105, h: 140, l: 60, c: 100 }];
-  eq(excursion(T(1, "09:16:02", "09:17:40", 325), c), { mfe: 18 * 65, mae: -5 * 65 });
+  eq(excursion(T(1, "09:16:02", "09:17:40", 325), c), { mfe: 18 * 65, mae: 0 });
+  eq(excursion(T(1, "09:15:30", "09:17:40", 325), c), { mfe: 18 * 65, mae: -5 * 65 });
+  eq(excursion(T(1, "09:16:02", "09:16:40", 325), c), null); // inside one minute
   eq(excursion(T(1, "09:16:02", "09:17:40", 325), null), null);
 });
 
