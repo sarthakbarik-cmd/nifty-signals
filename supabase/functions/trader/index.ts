@@ -27,6 +27,7 @@ import { dayReport, monthReport, type SigNote } from "../_shared/report.ts";
 import { fmtRule, nextMonthStart, RULES, splitChanges } from "../_shared/rules.ts";
 import { type Bar, callStatus, contractId, entryMessage, parseResearch, type RCall, simulateCall } from "../_shared/research.ts";
 import { type RealTrade, shadowRow } from "../_shared/tradeshadow.ts";
+import { coachBlock, type CTrade, excursion, nudges, type NudgeState, tradeFlags } from "../_shared/coach.ts";
 import { buildTrades, countTrades, dayCap, type Fill, floorFor, isFo, monthFloor, monthStats, PROTECT_DEFAULTS, type ProtectCfg, protectMessage, type UpDay, upstoxDecide, type UpPos } from "../_shared/protect.ts";
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -217,6 +218,10 @@ async function guard() {
   out.practice_updates = await tick(now);
   // 4. research calls (paper): replay today's 1-minute option candles for every waiting / open call
   try { out.research = await researchTick(now); } catch (e) { await logThrottled("warn", `research tick: ${(e as Error).message}`); }
+  // 5. order book snapshot every 5 min while F&O is open (owner 20 Dec 2026: Upstox returns an empty order book by 15:50). READ-ONLY.
+  if (hhmm <= "15:45" && Number(hhmm.slice(3)) % 5 === 0) {
+    try { out.orders = await saveOrders(date); } catch (e) { await logThrottled("warn", `order snapshot: ${(e as Error).message}`); }
+  }
   return out;
 }
 
@@ -417,6 +422,8 @@ async function journal(force = false) {
     if (!traded.has(String(p.instrument_token))) traded.set(String(p.instrument_token), p.trading_symbol ?? p.tradingsymbol ?? null);
   let candles = 0;
   try { candles = await saveTradeCandles(date, traded); } catch (e) { await log("warn", `trade candles not saved: ${(e as Error).message}`); }
+  // coach phase 2 (owner 20 Dec 2026): best / worst open P&L per trade + revenge / cut-winner flags
+  try { await saveCoach(date, date); } catch (e) { await log("warn", `coach facts not saved: ${(e as Error).message}`); }
   await log("info", `journal ${date}: ${pnl >= 0 ? "+" : ""}${pnl}, ${trades.length} trades, ${orders} orders, ${candles} candle sets`, { row, trades: trades.length, orders, candles });
   // shadow plans (owner 10 Dec 2026): results only, shown in Reports → Shadow
   try { await saveShadow(date, date); } catch (e) { await log("warn", `shadow plans not saved: ${(e as Error).message}`); }
@@ -429,6 +436,29 @@ async function journal(force = false) {
     try { month = await sendMonthReport(date.slice(0, 7)); } catch (e) { await log("error", `month report failed: ${(e as Error).message}`); }
   }
   return { date, row, trades: trades.length, report_saved: Boolean(report), month_report_sent: Boolean(month) };
+}
+
+/** Coach facts for the real trades of [from, to]: mfe_rs / mae_rs from saved candles, and flags. Reads saved data only. */
+async function saveCoach(from: string, to: string): Promise<{ trades: number; with_candles: number }> {
+  const { data, error } = await db.from("real_trades").select("id,date,seq,side,qty,entry_at,exit_at,entry_price,pnl,status,instrument_token").gte("date", from).lte("date", to).order("date").order("seq");
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as (CTrade & { id: number; instrument_token: string })[];
+  let withC = 0;
+  for (const t of rows) {
+    const { data: tc } = await db.from("trade_candles").select("candles").eq("date", t.date).eq("instrument_token", t.instrument_token).maybeSingle();
+    const x = excursion(t, (tc?.candles as any[]) ?? null);
+    if (x) { t.mfe_rs = x.mfe; t.mae_rs = x.mae; withC++; } else { t.mfe_rs = null; t.mae_rs = null; }
+  }
+  const byDay = new Map<string, typeof rows>();
+  for (const t of rows) byDay.set(t.date, [...(byDay.get(t.date) ?? []), t]);
+  for (const day of byDay.values()) {
+    const f = tradeFlags(day);
+    for (const t of day) {
+      const r = await db.from("real_trades").update({ mfe_rs: t.mfe_rs, mae_rs: t.mae_rs, flags: f.get(t.seq) ?? [] }).eq("id", t.id);
+      if (r.error) throw new Error(r.error.message);
+    }
+  }
+  return { trades: rows.length, with_candles: withC };
 }
 
 /** Shadow plans A/B/C for the real trades of [from, to] (per 1 lot, after close). Reads saved trades + candles only. */
@@ -510,6 +540,13 @@ async function buildReport(date: string): Promise<string> {
       sigToday: ((sigRows ?? []) as any[]).filter((x) => x.date === date), sigMonth: (sigRows ?? []) as any,
       sigNote: sigNote?.date === date ? sigNote : null },
     { rows: prac as any, balance: practiceAccount(await accountTrades(r), r).balance });
+  try {
+    const m0 = date.slice(0, 7) + "-01";
+    const { data: mt } = await db.from("real_trades").select("date,seq,side,qty,entry_at,exit_at,entry_price,pnl,status,mfe_rs,mae_rs,flags").gte("date", m0).lte("date", date);
+    const all = (mt ?? []) as CTrade[];
+    const { data: pm } = await db.from("practice_trades").select("pnl_rs").gte("date", m0).lte("date", date).not("pnl_rs", "is", null);
+    return `${text}\n\n${coachBlock(all.filter((t) => t.date === date), all, ((pm ?? []) as { pnl_rs: number }[]).map((x) => Number(x.pnl_rs))).join("\n")}`;
+  } catch (e) { await log("warn", `coach block: ${(e as Error).message}`); }
   return text;
 }
 
@@ -602,7 +639,15 @@ async function execSync(body: Record<string, any>) {
     const cfgDay = { ...cfgP, loss_limit: day.cap ?? cfgP.loss_limit }; // good-day rule
     // trade count from today's fills, sent by executor ≥ 1.2.0 (older versions: the max-trades rule waits for the update)
     const fills = Array.isArray(body.upstox_fills) ? body.upstox_fills as Fill[] : null;
-    if (fills && fills.length !== (day.nfills ?? 0)) { await setCfg("up_fills", { date, fills }); day.nfills = fills.length; } // for the journal
+    if (fills && fills.length !== (day.nfills ?? 0)) {
+      await setCfg("up_fills", { date, fills }); day.nfills = fills.length; // for the journal
+      // coach phase 2: nudge after a losing close; flag a quick or bigger re-entry. Alerts only.
+      try {
+        const n = nudges(buildTrades(fills).map((t) => ({ ...t, date })), ((day as any).nudge ?? { closed: [], opened: [] }) as NudgeState);
+        for (const m of n.messages) await telegram(m);
+        (day as any).nudge = n.state;
+      } catch (e) { await log("warn", `coach nudge: ${(e as Error).message}`); }
+    }
     const hadMonthLock = day.month_lock;
     const s = upstoxDecide(day, positions, cfgDay, fills ? countTrades(fills) : undefined);
     for (const a of s.alerts) await telegram(protectMessage("Upstox", a, s.pnl, cfgDay, a === "MONTH_FLOOR" ? day.mpeak ?? 0 : day.peak ?? 0));
@@ -742,6 +787,7 @@ Deno.serve(async (req) => {
       if (!ok) throw new HttpError(401, "Bad scheduler secret.");
       if (action === "guard") return json(await guard());
       if (action === "journal") return json(await journal(Boolean(body.force)));
+      if (action === "coach") return json(await saveCoach(String(body.from ?? ist().date), String(body.to ?? body.from ?? ist().date)));
       if (action === "shadow") return json(await saveShadow(String(body.from ?? ist().date), String(body.to ?? body.from ?? ist().date)));
       if (action === "report") return json({ text: await sendReport(String(body.date ?? ist().date)) });
       if (action === "month_report") return json({ text: await sendMonthReport(String(body.month ?? ist().date.slice(0, 7))) });

@@ -83,7 +83,8 @@ const RP = { cur: "sd" };
 function rpTab(name) {
   RP.cur = name;
   document.querySelectorAll("#rp-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.rp === name));
-  $("rp-sd").classList.toggle("hidden", name !== "sd"); $("rp-tr").classList.toggle("hidden", name !== "tr"); $("rp-rc").classList.toggle("hidden", name !== "rc"); $("rp-sh").classList.toggle("hidden", name !== "sh");
+  $("rp-sd").classList.toggle("hidden", name !== "sd"); $("rp-tr").classList.toggle("hidden", name !== "tr"); $("rp-rc").classList.toggle("hidden", name !== "rc"); $("rp-sh").classList.toggle("hidden", name !== "sh"); $("rp-co").classList.toggle("hidden", name !== "co");
+  if (name === "co") loadCoach();
   if (name === "tr") { loadResults(); loadSignals(); }
   if (name === "rc") loadResearch();
   if (name === "sh") loadShadow();
@@ -1542,6 +1543,51 @@ function rcRender() {
     return `<div class="ord"><span class="tm">${esc(when)}</span><div><div class="t">${esc(r.underlying)} ${esc(exp)} ${num(r.strike)} ${esc(r.opt_type)}${r.edited ? ` <span class="pill warn">edited</span>` : ""}${r.deleted ? ` <span class="pill warn">deleted</span>` : ""}</div>
       <div class="m">entry ${num(r.entry_lo)}–${num(r.entry_hi)} · target ${num(r.target)} · SL ${num(r.sl)}${s?.fill ? ` · filled ${num(s.fill.price)}${s.fill.slip_pct > 0 ? ` (+${s.fill.slip_pct}%)` : ""}` : ""}${x && x.status !== "OPEN" ? ` · ${esc(x.status)} ${num(x.exit_price)}` : ""}${r.book_price != null ? ` · channel booked ${num(r.book_price)}` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</div></div>
       <div class="r">${res}</div></div>`; }).join("") : `<p class="hint">No research calls yet.</p>`;
+}
+
+// Account → Reports → Coach (owner approved 6 Dec 2026, phase 2 built 20 Dec 2026): payoff, patterns, best/worst per trade. Read-only.
+const CO = { range: "month", rows: [], prac: [] };
+document.querySelectorAll("#co-range button").forEach((b) => (b.onclick = () => { CO.range = b.dataset.r; document.querySelectorAll("#co-range button").forEach((x) => x.classList.toggle("on", x === b)); loadCoach(); }));
+$("btn-co-refresh").onclick = () => loadCoach();
+async function loadCoach() {
+  const from = CO.range === "month" ? istToday().slice(0, 8) + "01" : "2000-01-01";
+  try {
+    [CO.rows, CO.prac] = await Promise.all([
+      rows(sb.from("real_trades").select("date,seq,symbol,qty,entry_at,exit_at,entry_price,exit_price,pnl,mfe_rs,mae_rs,flags").gte("date", from).order("date", { ascending: false }).order("seq")),
+      rows(sb.from("practice_trades").select("pnl_rs").gte("date", from).not("pnl_rs", "is", null)),
+    ]);
+    coRender();
+  } catch (e) { $("co-list").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+const coStrength = (n) => (n >= 30 ? "strong" : n >= 10 ? "moderate" : "weak");
+function coPayoff(p) {
+  const w = p.filter((x) => x > 0), l = p.filter((x) => x <= 0), avg = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
+  const aw = avg(w), al = avg(l), ratio = aw != null && al != null && al < 0 ? aw / -al : null;
+  return { n: p.length, won: p.length ? (w.length / p.length) * 100 : 0, aw, al, be: ratio != null ? 100 / (1 + ratio) : null, per: avg(p) ?? 0 };
+}
+function coRender() {
+  const closed = CO.rows.filter((t) => t.pnl != null), p = coPayoff(closed.map((t) => t.pnl));
+  const kpi = (l, v, c = "", sub = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+  $("co-kpis").innerHTML = [
+    kpi("Won", p.n ? `${Math.round(p.won)}%` : "–", p.be != null && p.won >= p.be ? "up" : "down", p.be != null ? `needs ${Math.round(p.be)}% to break even` : ""),
+    kpi("Avg win / loss", p.n ? `${p.aw != null ? rs(p.aw) : "–"} / ${p.al != null ? rs(p.al) : "–"}` : "–"),
+    kpi("Per trade", p.n ? rs(p.per) : "–", p.per >= 0 ? "up" : "down", `${p.n} trades · ${coStrength(p.n)}`),
+    kpi("Total", p.n ? rs(closed.reduce((s, t) => s + t.pnl, 0)) : "–", closed.reduce((s, t) => s + t.pnl, 0) >= 0 ? "up" : "down"),
+  ].join("");
+  const grp = (label, l) => (l.length ? `<div class="hint"><b>${label}:</b> ${l.length} trade${l.length === 1 ? "" : "s"} · ${l.filter((t) => t.pnl > 0).length} won · ${rs(l.reduce((s, t) => s + t.pnl, 0))} <span class="pill">${coStrength(l.length)}</span></div>` : "");
+  const has = (t, f) => (t.flags ?? []).includes(f);
+  const seq = [1, 2, 3].map((k) => [k, closed.filter((t) => (k === 3 ? t.seq >= 3 : t.seq === k))]).filter(([, l]) => l.length);
+  const pp = coPayoff(CO.prac.map((x) => +x.pnl_rs));
+  $("co-break").innerHTML = seq.map(([k, l]) => grp(k === 3 ? "Trade 3 and later" : `Trade ${k} of the day`, l)).join("") +
+    grp("Within 10 min of a loss", closed.filter((t) => has(t, "QUICK_AFTER_LOSS"))) + grp("More lots than the trade before", closed.filter((t) => has(t, "BIGGER_SIZE"))) +
+    grp("Cut a winner (closed under half its best)", closed.filter((t) => has(t, "CUT_WINNER"))) + grp("Was up ₹300+, closed in loss", closed.filter((t) => has(t, "GREEN_TO_RED"))) +
+    (pp.n ? `<div class="hint"><b>Practice:</b> ${pp.n} trades · won ${Math.round(pp.won)}% · avg win ${pp.aw != null ? rs(pp.aw) : "–"} / loss ${pp.al != null ? rs(pp.al) : "–"} · ${rs(pp.per)} per trade <span class="pill">${coStrength(pp.n)}</span></div>` : "");
+  const FL = { QUICK_AFTER_LOSS: "10 min after loss", BIGGER_SIZE: "more lots", CUT_WINNER: "cut winner", GREEN_TO_RED: "green → red" };
+  $("co-count").textContent = `${CO.rows.length} trade${CO.rows.length === 1 ? "" : "s"}`;
+  $("co-list").innerHTML = CO.rows.length ? CO.rows.map((t) => `<div class="ord"><span class="tm">${esc(new Date(t.date + "T12:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" }))}<br>${esc(String(t.entry_at ?? "").slice(11, 16))}</span>
+      <div><div class="t">#${t.seq} ${esc(shSym(t.symbol))} · ${t.qty ?? ""} qty ${(t.flags ?? []).map((f) => `<span class="pill warn">${FL[f] ?? esc(f)}</span>`).join(" ")}</div>
+      <div class="m">${t.mfe_rs != null ? `best ${rs(t.mfe_rs)} · worst ${rs(t.mae_rs)}` : "no candles saved"}</div></div>
+      <div class="r"><b class="${(t.pnl ?? 0) >= 0 ? "up" : "down"}">${t.pnl != null ? rs(t.pnl) : "open"}</b></div></div>`).join("") : `<p class="hint">No real trades in this period.</p>`;
 }
 
 // Account → Reports → Shadow: the owner's real trades replayed per 1 lot with plans A/B/C, computed by the server after close
