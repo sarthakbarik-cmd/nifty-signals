@@ -1556,6 +1556,7 @@ async function loadCoach() {
       rows(sb.from("real_trades").select("date,seq,symbol,qty,entry_at,exit_at,entry_price,exit_price,pnl,mfe_rs,mae_rs,flags").gte("date", from).order("date", { ascending: false }).order("seq")),
       rows(sb.from("practice_trades").select("pnl_rs").gte("date", from).not("pnl_rs", "is", null)),
     ]);
+    CO.rows.sort((x, y) => (x.date === y.date ? x.seq - y.seq : x.date < y.date ? 1 : -1)); // newest day first, trades in order
     coRender();
   } catch (e) { $("co-list").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
 }
@@ -1570,7 +1571,7 @@ function coRender() {
   const kpi = (l, v, c = "", sub = "") => `<div class="kpi"><span>${l}</span><b class="${c}">${v}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
   $("co-kpis").innerHTML = [
     kpi("Won", p.n ? `${Math.round(p.won)}%` : "–", p.be != null && p.won >= p.be ? "up" : "down", p.be != null ? `needs ${Math.round(p.be)}% to break even` : ""),
-    kpi("Avg win / loss", p.n ? `${p.aw != null ? rs(p.aw) : "–"} / ${p.al != null ? rs(p.al) : "–"}` : "–"),
+    kpi("Avg win / loss", p.n ? `<bdi style="white-space:nowrap">${p.aw != null ? rs(p.aw) : "–"}</bdi> / <bdi style="white-space:nowrap">${p.al != null ? rs(p.al) : "–"}</bdi>` : "–"),
     kpi("Per trade", p.n ? rs(p.per) : "–", p.per >= 0 ? "up" : "down", `${p.n} trades · ${coStrength(p.n)}`),
     kpi("Total", p.n ? rs(closed.reduce((s, t) => s + t.pnl, 0)) : "–", closed.reduce((s, t) => s + t.pnl, 0) >= 0 ? "up" : "down"),
   ].join("");

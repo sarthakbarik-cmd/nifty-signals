@@ -583,3 +583,7 @@ details.set > summary span { flex: 1 1 auto; min-width: 0; overflow: hidden; tex
 .seg button.on { background: color-mix(in srgb, var(--text) 9%, var(--card)); }
 :root[data-theme="light"] .seg button.on { background: var(--card); }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .seg button.on { background: var(--card); } }
+
+/* Reports has 5 tabs (Coach added 20 Dec 2026): keep them inside a phone screen */
+#rp-tabs { max-width: 100%; }
+#rp-tabs button { min-width: 0; padding-left: 4px; padding-right: 4px; }
