@@ -23,6 +23,21 @@ Pass bar: profitable in **both halves** of the test period. Rules are written do
 4. **Walk-forward learning lab** (below), once tests 1–3 have added their rules to the library.
 5. Then the SMC/ICT list in the suggested order (each one that's tested also joins the lab's rule library).
 
+## Portfolio step (Dhan "Hedge Fund Trick" video, owner 24 Dec 2026)
+Source: http://www.youtube.com/watch?v=TrIgZ5L7WrE. Combine strategies whose daily results have low (≈ 0) or
+negative correlation, so one's bad months are offset by another's.
+- Only strategies that pass on their OWN count: combining a winner with a loser only dilutes it.
+  Checked 24 Dec on 2026 daily P&L: Supertrend 1 ITM + cap vs the failed ones → correlation 0.02 (9:20 retest) to
+  0.40 (ORB 30); every combination earned less than Supertrend alone (e.g. + 9:20 retest −₹1,481, + ORB 30 +₹1,459,
+  against +₹26,514 alone).
+- When 2+ strategies pass: measure daily-P&L correlation, keep pairs below 0.3, and report the combined equity curve,
+  worst losing run and green months.
+- Low-correlation candidates to look for while staying buying-only: mean reversion (fading stretched moves, e.g.
+  far from VWAP or RSI extremes) alongside trend following. Option selling would be the classic pair, but it's outside
+  the buying-only rule.
+- Regime switch (pause a strategy in conditions that hurt it, e.g. sideways days for trend following) becomes a rule
+  in the learning lab.
+
 ## Learning lab (walk-forward), owner 24 Dec 2026
 Inspired by Dhan's "AI trading brain" video, built on our own tester: no Dhan data, no forum files, no orders.
 - **Rule library**: entry signals and filters from the tests (Supertrend flip, ADX rising, Fisher cross near zero,
