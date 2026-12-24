@@ -30,16 +30,22 @@ export const STRATS = ["ORB5", "ORB15", "ORB30", "PDHL", "LEVELS", "VWAP", "ST"]
 // entry close, minus 5 pts (short mirrored); no level within 80 pts → no trade.
 //   STL   level stop, otherwise exit on the Supertrend flip / 15:15.
 //   STLT  level stop + target at the next level beyond the entry (≥ 10 pts away), otherwise flip / 15:15.
-export const EXTRA = ["STL", "STLT"] as const;
+export const EXTRA = ["STL", "STLT", "R920", "R920P", "R920P3"] as const;
+// 9:20 breakout-retest (owner's video, 24 Dec 2026): range = first 5-min candle (09:15–09:20). After a candle closes
+// beyond the range, wait for a retest (a candle's low/high within 5 pts of the broken level), then enter on a candle
+// closing back beyond the level — R920: any such candle; R920P / R920P3: only a bullish (bearish) engulfing or a
+// hammer (shooting star) on 5-min / 3-min candles. Stop = extreme of the last 2 candles ∓ 2 pts, target = 2 × risk.
+// Skip if risk > 60 or < 5 pts. A close beyond the other side cancels that side. One trade a day, setups until 13:00.
 export const TIME_EXIT = 360; // 15:15
 const last = <T>(a: T[]) => a[a.length - 1];
 
 /** 1-min → 5-min bars (bar index b covers minutes 5b … 5b+4; its close is decided at minute 5b+4). */
-export function bars5(day: Day): Bar[] {
+export function bars5(day: Day): Bar[] { return barsN(day, 5); }
+export function barsN(day: Day, n: number): Bar[] {
   const out: Bar[] = [];
   for (const b of day.bars) {
-    const k = Math.floor(b.i / 5), cur = last(out);
-    if (cur && Math.floor(cur.i / 5) === k) { cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.i = b.i; }
+    const k = Math.floor(b.i / n), cur = last(out);
+    if (cur && Math.floor(cur.i / n) === k) { cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.i = b.i; }
     else out.push({ ...b });
   }
   return out; // .i = last minute inside the bar
@@ -100,6 +106,42 @@ export function dayPlans(strat: string, ctx: Ctx): { plan: Plan; exit: Exit }[] 
       if (bar.i < n || bar.i > 224) continue;
       if (bar.c > hi) { take("CE", bar, lo, bar.c + 2 * (bar.c - lo)); break; }
       if (bar.c < lo) { take("PE", bar, hi, bar.c - 2 * (hi - bar.c)); break; }
+    }
+    return out;
+  }
+  if (strat.startsWith("R920")) {
+    const first = day.bars.filter((b) => b.i < 5);
+    if (first.length < 4) return out;
+    const H = Math.max(...first.map((b) => b.h)), L = Math.min(...first.map((b) => b.l));
+    const bs = barsN(day, strat === "R920P3" ? 3 : 5), needPat = strat !== "R920";
+    const st = { up: { broken: false, touched: false, dead: false }, dn: { broken: false, touched: false, dead: false } };
+    const bull = (a: Bar, b: Bar) => (a.c < a.o && b.c > b.o && b.c >= a.o && b.o <= a.c) ||
+      (b.h > b.l && Math.min(b.o, b.c) - b.l >= 0.6 * (b.h - b.l) && b.c >= b.l + 0.6 * (b.h - b.l));
+    const bear = (a: Bar, b: Bar) => (a.c > a.o && b.c < b.o && b.c <= a.o && b.o >= a.c) ||
+      (b.h > b.l && b.h - Math.max(b.o, b.c) >= 0.6 * (b.h - b.l) && b.c <= b.h - 0.6 * (b.h - b.l));
+    for (let j = 1; j < bs.length; j++) {
+      const b = bs[j], a = bs[j - 1];
+      if (b.i < 5) continue;
+      if (b.i > 224) break;
+      if (b.c < L) st.up.dead = true;
+      if (b.c > H) st.dn.dead = true;
+      // long side
+      if (!st.up.dead) {
+        if (st.up.broken && b.l <= H + 5) st.up.touched = true;
+        if (st.up.broken && st.up.touched && b.c > H && (!needPat || bull(a, b))) {
+          const stop = Math.min(a.l, b.l) - 2, risk = b.c - stop;
+          if (risk >= 5 && risk <= 60) { take("CE", b, stop, b.c + 2 * risk); break; }
+        }
+        if (!st.up.broken && b.c > H) st.up.broken = true;
+      }
+      if (!st.dn.dead) {
+        if (st.dn.broken && b.h >= L - 5) st.dn.touched = true;
+        if (st.dn.broken && st.dn.touched && b.c < L && (!needPat || bear(a, b))) {
+          const stop = Math.max(a.h, b.h) + 2, risk = stop - b.c;
+          if (risk >= 5 && risk <= 60) { take("PE", b, stop, b.c - 2 * risk); break; }
+        }
+        if (!st.dn.broken && b.c < L) st.dn.broken = true;
+      }
     }
     return out;
   }

@@ -65,3 +65,21 @@ Deno.test("STL: Supertrend flip → stop at the nearest day level ≥ 10 pts awa
   const t = dayPlans("STLT", { prev, day, b5: bars5(day), st: { bars: stBars, dir: supertrend(stBars) } });
   assert(t[0].plan.target != null && t[0].plan.target < 83.5); // next level ≥ 10 pts below the entry
 });
+
+Deno.test("R920P: breakout above the first 5-min candle, retest, bullish engulfing → CE with 2R target", () => {
+  const bar = (i: number, o: number, h: number, l: number, c: number) => ({ i, o, h, l, c });
+  const bars = [
+    ...[0, 1, 2, 3, 4].map((i) => bar(i, 100, 110, 95, 105)),                         // first candle: H 110, L 95
+    ...[5, 6, 7, 8, 9].map((i) => bar(i, 110, 125, 109, 120)),                        // 5-min close 120 > H (breakout)
+    ...[10, 11, 12, 13, 14].map((i) => bar(i, 120, 121, 112, i === 14 ? 113 : 118)), // red, dips to 112 (≤ H+5 retest)
+    ...[15, 16, 17, 18, 19].map((i) => bar(i, 113, 124, 112, i === 19 ? 122 : 116)), // green 113→122 engulfs 120→113
+    ...Array.from({ length: 360 }, (_, k) => bar(20 + k, 122 + k, 123 + k, 121 + k, 122 + k)),
+  ];
+  const day = { date: "2026-01-06", bars };
+  const r = dayPlans("R920P", { prev: null, day, b5: bars5(day) });
+  assertEquals(r.length, 1);
+  assertEquals(r[0].plan.side, "CE");
+  assertEquals(r[0].plan.stop, 110);          // min(112, 112) − 2
+  assertEquals(r[0].plan.target, 122 + 2 * 12);
+  assertEquals(r[0].exit.reason, "TARGET");
+});
