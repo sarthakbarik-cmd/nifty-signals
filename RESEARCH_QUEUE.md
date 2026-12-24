@@ -19,7 +19,8 @@ Pass bar: profitable in **both halves** of the test period. Rules are written do
 ## Next
 1. **Supertrend 1 ITM + cap on 2025** (an unseen year): the check that matters most.
 2. **Dhan 3-indicator setup** (Supertrend + Fisher Transform + ADX), below.
-3. Then the SMC/ICT list in the suggested order.
+3. **Dhan masterclass, Strategy 1** (futures VWAP + VWMA + Supertrend, 3-min), below; Strategy 2 as a variant.
+4. Then the SMC/ICT list in the suggested order.
 
 ## Queue: Neeraj Joshi, "10 Trading Strategies That Work Every Day" (SMC / ICT)
 Source: http://www.youtube.com/watch?v=mnI8i_DLwSc. All use a 1:2 target. Higher-timeframe parts (1H/4H/Daily) are
@@ -53,6 +54,27 @@ Rules (from the owner's summary), with the numbers fixed before testing:
 - Variants: ATM (as in the video) and 1 ITM; with and without the −₹2,000 daily cap.
 Close to the only survivor so far (Supertrend + flip exit) with two extra filters, so it's queued right after the
 2025 check.
+
+## Queue: Dhan masterclass, Dr. Gokul Chhabra, "FREE Option Buying Masterclass"
+Source: http://www.youtube.com/watch?v=2RnBT9DDDNI. Analysis on the **Nifty futures** chart (current expiry, real
+volume); spot only to pick the strike; options only for execution.
+**Strategy 1: 3-minute futures setup (VWAP + VWMA 20 + Supertrend 10,3)**, numbers fixed before testing:
+- Ignore 09:15–09:45; everything closed by 15:15.
+- Entry: a 3-min futures candle closes above VWAP, VWMA(20) and the Supertrend line (green) → buy a call; below all
+  three (red) → buy a put. Must be fresh: the candle before was not already aligned. Price between any two lines → no trade.
+- Stop: a 3-min close beyond the Supertrend line. At +1R (R = entry − Supertrend line at entry, futures points) the
+  stop moves to cost, then trails with Supertrend until it flips.
+- Re-entry after a stop at cost while the trend holds: a candle dips to the VWMA (low ≤ VWMA) and closes back above
+  (all three still aligned).
+- Strike: about 2 ITM (delta 0.60–0.75), also 1 ITM and ATM for comparison. Expiry: next week's on expiry day and
+  the day before (our test already does this).
+**Strategy 2: confirmation on the option's 1-min chart (Dhan Super Scalper)**: the Super Scalper is Dhan's own
+indicator and its formula isn't public, so it can't be tested exactly. Proxy variant: also require on the option's
+1-min chart a fast EMA (9) above a slow EMA (21) with price above both; stop just below the slow EMA; 1:2 target.
+**Mixed-index filter** (skip the day when Nifty and Bank Nifty disagree): optional variant, Bank Nifty used only as
+a filter, not traded.
+**Data check first**: needs Nifty futures 1-min candles with volume for expired contracts (Upstox expired
+instruments); to be confirmed before this test.
 
 Before each test, "impulsive", "big candle", "sideways range" and "swing" get fixed numeric definitions
 (e.g. candle range ≥ 2× the 20-candle average; swing = 2 candles each side), written in the code header.
