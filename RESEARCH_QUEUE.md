@@ -20,7 +20,20 @@ Pass bar: profitable in **both halves** of the test period. Rules are written do
 1. **Supertrend 1 ITM + cap on 2025** (an unseen year): the check that matters most.
 2. **Dhan 3-indicator setup** (Supertrend + Fisher Transform + ADX), below.
 3. **Dhan masterclass, Strategy 1** (futures VWAP + VWMA + Supertrend, 3-min), below; Strategy 2 as a variant.
-4. Then the SMC/ICT list in the suggested order.
+4. **Walk-forward learning lab** (below), once tests 1–3 have added their rules to the library.
+5. Then the SMC/ICT list in the suggested order (each one that's tested also joins the lab's rule library).
+
+## Learning lab (walk-forward), owner 24 Dec 2026
+Inspired by Dhan's "AI trading brain" video, built on our own tester: no Dhan data, no forum files, no orders.
+- **Rule library**: entry signals and filters from the tests (Supertrend flip, ADX rising, Fisher cross near zero,
+  VWAP/VWMA side, ORB/levels, time-of-day windows), strike depth (ATM / 1 ITM / 2 ITM), the −₹2,000 daily cap on/off.
+- **Each month**: pick the best combination using ONLY the previous 6 months (at least 30 trades in that window;
+  ranked by profit per trade with a drawdown penalty), then trade the next month with those rules locked.
+- **Roll forward** month by month over Oct 2024 → Dec 2026 (data available back to Oct 2024).
+- **Report**: only the forward (unseen) months count, plus a log of which rules were kept or dropped each month.
+- **Pass bar**: forward results profitable in both halves → then a paper trial. Real orders stay off unless the owner
+  decides otherwise. Lot sizing by "probability" only after an edge is proven.
+- Free: Supabase + Upstox, research only.
 
 ## Queue: Neeraj Joshi, "10 Trading Strategies That Work Every Day" (SMC / ICT)
 Source: http://www.youtube.com/watch?v=mnI8i_DLwSc. All use a 1:2 target. Higher-timeframe parts (1H/4H/Daily) are
