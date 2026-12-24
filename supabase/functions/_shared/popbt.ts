@@ -1,0 +1,166 @@
+// "Popular strategies" research (owner 24 Dec 2026) — research only, no orders, no alerts, no live effect.
+// Each strategy uses its OWN textbook stop and target (not the owner's guard rules). Signals and exits are read on
+// Nifty 50; the trade is 1 lot of the ATM option (CE for long, PE for short), priced with real expired-option candles.
+// Rules fixed BEFORE testing:
+//   ORB5 / ORB15 / ORB30  range = first 5/15/30 minutes. First 5-min close beyond the range (until 12:59) → trade.
+//                         Stop = other side of the range, target = 2 × risk. One trade a day.
+//   PDHL                  5-min close crossing the previous day's high (long) / low (short), 09:20–14:00.
+//                         Stop = signal candle's low (high), target = 2 × risk.
+//   LEVELS                Levels = classic pivots P, R1, R2, S1, S2 + previous day high/low. 5-min close crossing a
+//                         level → target = the next level beyond, stop = signal candle's far end; taken only if the
+//                         target is at least 2 × the risk. 09:20–14:00.
+//   VWAP                  Index has no volume, so VWAP = running mean of typical price from 09:15 (time-weighted).
+//                         Long: EMA20 (5-min) rising over 30 min, green 5-min candle that dips to VWAP (+5 pts) and
+//                         closes above it; stop = min(low, VWAP) − 5, target = 2 × risk. Short mirrored. 10:00–14:30, ≤ 2 a day.
+//   ST                    Supertrend (10, 3) on 5-min candles. Flip up → long, flip down → short, 09:30–14:30.
+//                         Exit on the opposite flip (no fixed target).
+//   All: one position at a time; everything closed by 15:15. Same-minute stop and target → stop.
+// Fills (applied by the caller): decisions at a candle close fill at the open 2 minutes later (1-minute delay);
+// stop/target touches fill at the next minute's open; ±1 point slippage each side; ₹80 charges per trade.
+
+export interface Bar { i: number; o: number; h: number; l: number; c: number } // i = minutes since 09:15
+export interface Day { date: string; bars: Bar[] }                            // 1-min bars, oldest first
+export type Side = "CE" | "PE";
+export interface Plan { strat: string; date: string; side: Side; sigI: number; spot: number; stop: number | null; target: number | null; trail?: "ST" }
+export interface Exit { exitI: number; mode: "touch" | "close" | "time"; reason: "STOP" | "TARGET" | "FLIP" | "TIME"; spot: number }
+
+export const STRATS = ["ORB5", "ORB15", "ORB30", "PDHL", "LEVELS", "VWAP", "ST"] as const;
+export const TIME_EXIT = 360; // 15:15
+const last = <T>(a: T[]) => a[a.length - 1];
+
+/** 1-min → 5-min bars (bar index b covers minutes 5b … 5b+4; its close is decided at minute 5b+4). */
+export function bars5(day: Day): Bar[] {
+  const out: Bar[] = [];
+  for (const b of day.bars) {
+    const k = Math.floor(b.i / 5), cur = last(out);
+    if (cur && Math.floor(cur.i / 5) === k) { cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.i = b.i; }
+    else out.push({ ...b });
+  }
+  return out; // .i = last minute inside the bar
+}
+
+export function ema(xs: number[], n: number): number[] {
+  const k = 2 / (n + 1), out: number[] = [];
+  xs.forEach((x, j) => out.push(j ? x * k + out[j - 1] * (1 - k) : x));
+  return out;
+}
+
+/** Supertrend direction (+1 up / −1 down) per bar, ATR by Wilder. */
+export function supertrend(b: Bar[], n = 10, mult = 3): number[] {
+  const dir: number[] = []; let atr = 0, fu = 0, fl = 0;
+  for (let j = 0; j < b.length; j++) {
+    const tr = j ? Math.max(b[j].h - b[j].l, Math.abs(b[j].h - b[j - 1].c), Math.abs(b[j].l - b[j - 1].c)) : b[j].h - b[j].l;
+    atr = j < n ? (atr * j + tr) / (j + 1) : (atr * (n - 1) + tr) / n;
+    const mid = (b[j].h + b[j].l) / 2, up = mid + mult * atr, lo = mid - mult * atr;
+    fu = j && (up < fu || b[j - 1].c > fu) ? up : (j ? fu : up);
+    fl = j && (lo > fl || b[j - 1].c < fl) ? lo : (j ? fl : lo);
+    const prev = j ? dir[j - 1] : 1;
+    dir.push(prev === 1 ? (b[j].c < fl ? -1 : 1) : (b[j].c > fu ? 1 : -1));
+  }
+  return dir;
+}
+
+/** Walk Nifty minutes from `fromI` until stop / target / time. */
+export function exitFixed(day: Day, p: Plan, fromI: number): Exit {
+  for (const b of day.bars) {
+    if (b.i < fromI) continue;
+    if (b.i >= TIME_EXIT) return { exitI: TIME_EXIT, mode: "time", reason: "TIME", spot: b.o };
+    const long = p.side === "CE";
+    if (p.stop != null && (long ? b.l <= p.stop : b.h >= p.stop)) return { exitI: b.i, mode: "touch", reason: "STOP", spot: p.stop };
+    if (p.target != null && (long ? b.h >= p.target : b.l <= p.target)) return { exitI: b.i, mode: "touch", reason: "TARGET", spot: p.target };
+  }
+  const lb = last(day.bars);
+  return { exitI: lb.i, mode: "time", reason: "TIME", spot: lb.c };
+}
+
+interface Ctx { prev: Day | null; day: Day; b5: Bar[]; st?: { bars: Bar[]; dir: number[] } }
+
+/** All plans for one strategy on one day, honouring "one position at a time" (exit computed with exitFixed / flips). */
+export function dayPlans(strat: string, ctx: Ctx): { plan: Plan; exit: Exit }[] {
+  const { day, b5, prev } = ctx, out: { plan: Plan; exit: Exit }[] = [];
+  let busyUntil = -1;
+  const take = (side: Side, bar: Bar, stop: number | null, target: number | null) => {
+    const plan: Plan = { strat, date: day.date, side, sigI: bar.i, spot: bar.c, stop, target };
+    const exit = exitFixed(day, plan, bar.i + 2);
+    out.push({ plan, exit }); busyUntil = exit.exitI + (exit.mode === "close" ? 2 : 1);
+  };
+  const free = (bar: Bar) => bar.i > busyUntil && bar.i + 2 < TIME_EXIT;
+
+  if (strat.startsWith("ORB")) {
+    const n = +strat.slice(3), rng = day.bars.filter((b) => b.i < n);
+    if (rng.length < n * 0.8) return out;
+    const hi = Math.max(...rng.map((b) => b.h)), lo = Math.min(...rng.map((b) => b.l));
+    for (const bar of b5) {
+      if (bar.i < n || bar.i > 224) continue;
+      if (bar.c > hi) { take("CE", bar, lo, bar.c + 2 * (bar.c - lo)); break; }
+      if (bar.c < lo) { take("PE", bar, hi, bar.c - 2 * (hi - bar.c)); break; }
+    }
+    return out;
+  }
+  if (!prev || prev.bars.length < 300) return out;
+  const pH = Math.max(...prev.bars.map((b) => b.h)), pL = Math.min(...prev.bars.map((b) => b.l)), pC = last(prev.bars).c;
+
+  if (strat === "PDHL" || strat === "LEVELS") {
+    const P = (pH + pL + pC) / 3;
+    const levels = strat === "PDHL" ? [pL, pH] : [P, 2 * P - pL, P + (pH - pL), 2 * P - pH, P - (pH - pL), pH, pL].sort((a, b) => a - b);
+    for (let j = 1; j < b5.length; j++) {
+      const bar = b5[j], pc = b5[j - 1].c;
+      if (bar.i < 5 || bar.i > 285 || !free(bar)) continue;
+      const up = levels.find((L) => pc <= L && bar.c > L), dn = levels.find((L) => pc >= L && bar.c < L);
+      if (up != null) {
+        const stop = bar.l, risk = bar.c - stop;
+        if (risk <= 0) continue;
+        if (strat === "PDHL") { if (up === pH) take("CE", bar, stop, bar.c + 2 * risk); continue; }
+        const tgt = levels.find((L) => L > bar.c);
+        if (tgt != null && tgt - bar.c >= 2 * risk) take("CE", bar, stop, tgt);
+      } else if (dn != null) {
+        const stop = bar.h, risk = stop - bar.c;
+        if (risk <= 0) continue;
+        if (strat === "PDHL") { if (dn === pL) take("PE", bar, stop, bar.c - 2 * risk); continue; }
+        const tgt = [...levels].reverse().find((L) => L < bar.c);
+        if (tgt != null && bar.c - tgt >= 2 * risk) take("PE", bar, stop, tgt);
+      }
+    }
+    return out;
+  }
+  if (strat === "VWAP") {
+    let sum = 0, n = 0; const vw = new Map<number, number>();
+    for (const b of day.bars) { sum += (b.h + b.l + b.c) / 3; n++; vw.set(b.i, sum / n); }
+    const e = ema(b5.map((b) => b.c), 20);
+    let count = 0;
+    for (let j = 6; j < b5.length && count < 2; j++) {
+      const bar = b5[j], v = vw.get(bar.i);
+      if (v == null || bar.i < 45 || bar.i > 315 || !free(bar)) continue;
+      if (e[j] > e[j - 6] && bar.c > v && bar.c > bar.o && bar.l <= v + 5) {
+        const stop = Math.min(bar.l, v) - 5; take("CE", bar, stop, bar.c + 2 * (bar.c - stop)); count++;
+      } else if (e[j] < e[j - 6] && bar.c < v && bar.c < bar.o && bar.h >= v - 5) {
+        const stop = Math.max(bar.h, v) + 5; take("PE", bar, stop, bar.c - 2 * (stop - bar.c)); count++;
+      }
+    }
+    return out;
+  }
+  if (strat === "ST" && ctx.st) {
+    const { bars, dir } = ctx.st;
+    const idx = new Map<string, number>(); // index of today's 5-min bars in the multi-day series
+    bars.forEach((b, j) => { if ((b as Bar & { d?: string }).d === day.date) idx.set(String(b.i), j); });
+    for (const bar of b5) {
+      const j = idx.get(String(bar.i));
+      if (j == null || j < 1 || bar.i < 15 || bar.i > 315 || !free(bar) || dir[j] === dir[j - 1]) continue;
+      const side: Side = dir[j] > 0 ? "CE" : "PE";
+      let exit: Exit = { exitI: TIME_EXIT, mode: "time", reason: "TIME", spot: last(day.bars).c };
+      for (let q = j + 1; q < bars.length && (bars[q] as Bar & { d?: string }).d === day.date; q++) {
+        if (bars[q].i + 2 >= TIME_EXIT) break;
+        if (dir[q] !== dir[j]) { exit = { exitI: bars[q].i, mode: "close", reason: "FLIP", spot: bars[q].c }; break; }
+      }
+      const tb = day.bars.find((b) => b.i === TIME_EXIT); if (exit.reason === "TIME" && tb) exit.spot = tb.o;
+      out.push({ plan: { strat, date: day.date, side, sigI: bar.i, spot: bar.c, stop: null, target: null, trail: "ST" }, exit });
+      busyUntil = exit.exitI + (exit.mode === "close" ? 2 : 1);
+    }
+  }
+  return out;
+}
+
+/** Option fill minutes for a plan + exit (1-minute delay on close decisions, next minute on touches). */
+export const entryMinute = (p: Plan) => p.sigI + 2;
+export const exitMinute = (x: Exit) => (x.mode === "time" ? TIME_EXIT : x.exitI + (x.mode === "close" ? 2 : 1));
+export const hhmm = (i: number) => { const t = 555 + i; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
