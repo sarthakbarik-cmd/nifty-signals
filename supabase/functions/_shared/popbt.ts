@@ -25,6 +25,12 @@ export interface Plan { strat: string; date: string; side: Side; sigI: number; s
 export interface Exit { exitI: number; mode: "touch" | "close" | "time"; reason: "STOP" | "TARGET" | "FLIP" | "TIME"; spot: number }
 
 export const STRATS = ["ORB5", "ORB15", "ORB30", "PDHL", "LEVELS", "VWAP", "ST"] as const;
+// Extra (run only when asked, 24 Dec 2026): Supertrend entries with a stop set AT ENTRY from the day's levels
+// (pivots P/R1/R2/S1/S2, previous-day high/low, first-15-minute high/low): long → nearest level ≥ 10 pts below the
+// entry close, minus 5 pts (short mirrored); no level within 80 pts → no trade.
+//   STL   level stop, otherwise exit on the Supertrend flip / 15:15.
+//   STLT  level stop + target at the next level beyond the entry (≥ 10 pts away), otherwise flip / 15:15.
+export const EXTRA = ["STL", "STLT"] as const;
 export const TIME_EXIT = 360; // 15:15
 const last = <T>(a: T[]) => a[a.length - 1];
 
@@ -136,6 +142,36 @@ export function dayPlans(strat: string, ctx: Ctx): { plan: Plan; exit: Exit }[] 
       } else if (e[j] < e[j - 6] && bar.c < v && bar.c < bar.o && bar.h >= v - 5) {
         const stop = Math.max(bar.h, v) + 5; take("PE", bar, stop, bar.c - 2 * (stop - bar.c)); count++;
       }
+    }
+    return out;
+  }
+  if ((strat === "STL" || strat === "STLT") && ctx.st) {
+    const P = (pH + pL + pC) / 3, rng = day.bars.filter((b) => b.i < 15);
+    const lv = [P, 2 * P - pL, P + (pH - pL), 2 * P - pH, P - (pH - pL), pH, pL,
+      ...(rng.length ? [Math.max(...rng.map((b) => b.h)), Math.min(...rng.map((b) => b.l))] : [])].sort((a, b) => a - b);
+    const { bars, dir } = ctx.st;
+    const today = bars.map((b, j) => ({ b: b as Bar & { d?: string }, j })).filter((x) => x.b.d === day.date);
+    for (const { b: bar, j } of today) {
+      if (j < 1 || bar.i < 15 || bar.i > 315 || !free(bar) || dir[j] === dir[j - 1]) continue;
+      const long = dir[j] > 0, side: Side = long ? "CE" : "PE";
+      const below = lv.filter((L) => L <= bar.c - 10), above = lv.filter((L) => L >= bar.c + 10);
+      const stopLv = long ? below[below.length - 1] : above[0];
+      if (stopLv == null || Math.abs(bar.c - stopLv) > 80) continue;
+      const stop = long ? stopLv - 5 : stopLv + 5;
+      const target = strat === "STLT" ? (long ? above[0] : below[below.length - 1]) ?? null : null;
+      const flipAt = new Set(today.filter((x) => x.j > j && dir[x.j] !== dir[j]).map((x) => x.b.i));
+      const firstFlip = Math.min(...flipAt, 9999);
+      let exit: Exit | null = null;
+      for (const m of day.bars) {
+        if (m.i < bar.i + 2) continue;
+        if (m.i >= TIME_EXIT) { exit = { exitI: TIME_EXIT, mode: "time", reason: "TIME", spot: m.o }; break; }
+        if (long ? m.l <= stop : m.h >= stop) { exit = { exitI: m.i, mode: "touch", reason: "STOP", spot: stop }; break; }
+        if (target != null && (long ? m.h >= target : m.l <= target)) { exit = { exitI: m.i, mode: "touch", reason: "TARGET", spot: target }; break; }
+        if (m.i === firstFlip && m.i + 2 < TIME_EXIT) { exit = { exitI: m.i, mode: "close", reason: "FLIP", spot: m.c }; break; }
+      }
+      if (!exit) { const lb = last(day.bars); exit = { exitI: lb.i, mode: "time", reason: "TIME", spot: lb.c }; }
+      out.push({ plan: { strat, date: day.date, side, sigI: bar.i, spot: bar.c, stop, target, trail: "ST" }, exit });
+      busyUntil = exit.exitI + (exit.mode === "close" ? 2 : 1);
     }
     return out;
   }

@@ -9,7 +9,7 @@ import type { Candle } from "../_shared/candles.ts";
 import { candleSlot } from "../_shared/time.ts";
 import { openAt } from "../_shared/emax.ts";
 import { atmStrike, LOT, pickExpiry } from "../_shared/optbt.ts";
-import { type Bar, bars5, type Day, dayPlans, entryMinute, exitMinute, hhmm, STRATS, supertrend } from "../_shared/popbt.ts";
+import { type Bar, bars5, type Day, dayPlans, entryMinute, EXTRA, exitMinute, hhmm, STRATS, supertrend } from "../_shared/popbt.ts";
 
 const COST = 80, SLIP = 1; // ₹ charges per round trip, points of slippage per side
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -92,7 +92,7 @@ Deno.serve(async (req) => {
 
     // Variants: which strategies, how deep in the money (strikes), and an optional daily loss cap in ₹ (checked every
     // minute on the open trade, like the guard; once hit, that strategy stops for the day). Default = the original run.
-    const strats: string[] = Array.isArray(body.strats) ? body.strats.filter((x: string) => (STRATS as readonly string[]).includes(x)) : [...STRATS];
+    const strats: string[] = Array.isArray(body.strats) ? body.strats.filter((x: string) => ([...STRATS, ...EXTRA] as string[]).includes(x)) : [...STRATS];
     const itms: number[] = Array.isArray(body.itm) ? body.itm.map(Number).filter((x: number) => x >= 0 && x <= 3) : [0];
     const cap = Math.max(0, Number(body.cap ?? 0));
     const name = (strat: string, itm: number) => (itms.length === 1 && itms[0] === 0 && !cap ? `pop_${strat}` : `pop_${strat}_I${itm}${cap ? `_C${cap}` : ""}`);

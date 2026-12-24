@@ -48,3 +48,20 @@ Deno.test("supertrend flips down on a sharp fall and back up on a sharp rise", (
   assert(d.slice(35, 60).includes(-1));
   assertEquals(d[d.length - 1], 1);
 });
+
+Deno.test("STL: Supertrend flip → stop at the nearest day level ≥ 10 pts away, plus a 5-pt buffer", () => {
+  // previous day 89–110 (close 100) → P ≈ 100, R1 ≈ 110; today: slow dip (flip down at 93.4) then a rise
+  const prevPath = [...Array.from({ length: 150 }, (_, k) => 90 + (k % 20)), ...flat(225, 100)];
+  const prev = mkDay("2026-01-05", prevPath);
+  const todayPath = [...Array.from({ length: 60 }, (_, k) => 100 - k * 0.15), ...Array.from({ length: 315 }, (_, k) => 91 + k * 0.6)];
+  const day = mkDay("2026-01-06", todayPath);
+  const stBars = [prev, day].flatMap((d) => bars5(d).map((b) => ({ ...b, d: d.date })));
+  const r = dayPlans("STL", { prev, day, b5: bars5(day), st: { bars: stBars, dir: supertrend(stBars) } });
+  assert(r.length >= 1);
+  const p = r[0].plan;
+  assertEquals(p.side, "PE");
+  assert(Math.abs(p.stop! - 115) < 1); // R1 ≈ 110 is the first level ≥ 10 pts above 93.4 → +5
+  assertEquals(p.target, null);
+  const t = dayPlans("STLT", { prev, day, b5: bars5(day), st: { bars: stBars, dir: supertrend(stBars) } });
+  assert(t[0].plan.target != null && t[0].plan.target < 83.5); // next level ≥ 10 pts below the entry
+});
