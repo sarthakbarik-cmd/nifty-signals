@@ -83,3 +83,17 @@ Deno.test("R920P: breakout above the first 5-min candle, retest, bullish engulfi
   assertEquals(r[0].plan.target, 122 + 2 * 12);
   assertEquals(r[0].exit.reason, "TARGET");
 });
+
+Deno.test("R920PR3: same setup with a 3R target", () => {
+  const bar = (i: number, o: number, h: number, l: number, c: number) => ({ i, o, h, l, c });
+  const bars = [
+    ...[0, 1, 2, 3, 4].map((i) => bar(i, 100, 110, 95, 105)),
+    ...[5, 6, 7, 8, 9].map((i) => bar(i, 110, 125, 109, 120)),
+    ...[10, 11, 12, 13, 14].map((i) => bar(i, 120, 121, 112, i === 14 ? 113 : 118)),
+    ...[15, 16, 17, 18, 19].map((i) => bar(i, 113, 124, 112, i === 19 ? 122 : 116)),
+    ...Array.from({ length: 360 }, (_, k) => bar(20 + k, 122 + k, 123 + k, 121 + k, 122 + k)),
+  ];
+  const day = { date: "2026-01-06", bars };
+  const r = dayPlans("R920PR3", { prev: null, day, b5: bars5(day) });
+  assertEquals(r[0].plan.target, 122 + 3 * 12);
+});
