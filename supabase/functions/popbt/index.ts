@@ -2,9 +2,11 @@
 // pivot levels, VWAP pullback, Supertrend) with their OWN stops and targets — rules in _shared/popbt.ts. Signals on
 // Nifty 50, trades priced with REAL expired ATM option candles (Upstox, read-only GETs). No orders, no alerts.
 // Auth: scheduler secret. Body: {"from":"2026-01-01","to":"2026-01-31"} → rows in option_bt (test = pop_<STRAT>).
+// Optional: "strats":["ST","ORB30"], "itm":[0,1,2] (strikes in the money), "cap":2000 (daily loss cap ₹) → test = pop_<STRAT>_I<n>_C<cap>.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import type { Candle } from "../_shared/candles.ts";
+import { candleSlot } from "../_shared/time.ts";
 import { openAt } from "../_shared/emax.ts";
 import { atmStrike, LOT, pickExpiry } from "../_shared/optbt.ts";
 import { type Bar, bars5, type Day, dayPlans, entryMinute, exitMinute, hhmm, STRATS, supertrend } from "../_shared/popbt.ts";
@@ -88,29 +90,57 @@ Deno.serve(async (req) => {
     const stBars: (Bar & { d: string })[] = days.flatMap((d) => bars5(d).map((b) => ({ ...b, d: d.date })));
     const st = { bars: stBars, dir: supertrend(stBars) };
 
+    // Variants: which strategies, how deep in the money (strikes), and an optional daily loss cap in ₹ (checked every
+    // minute on the open trade, like the guard; once hit, that strategy stops for the day). Default = the original run.
+    const strats: string[] = Array.isArray(body.strats) ? body.strats.filter((x: string) => (STRATS as readonly string[]).includes(x)) : [...STRATS];
+    const itms: number[] = Array.isArray(body.itm) ? body.itm.map(Number).filter((x: number) => x >= 0 && x <= 3) : [0];
+    const cap = Math.max(0, Number(body.cap ?? 0));
+    const name = (strat: string, itm: number) => (itms.length === 1 && itms[0] === 0 && !cap ? `pop_${strat}` : `pop_${strat}_I${itm}${cap ? `_C${cap}` : ""}`);
+    const names = strats.flatMap((s) => itms.map((i) => name(s, i)));
+
     const rows: Record<string, unknown>[] = [];
     for (let n = 1; n < days.length; n++) {
       const day = days[n];
       if (day.date < from || day.date > to) continue;
       const ctx = { prev: days[n - 1], day, b5: bars5(day), st };
       const expiry = pickExpiry(day.date, expiries, prevTrading);
-      for (const strat of STRATS) {
-        for (const { plan, exit } of dayPlans(strat, ctx)) {
-          const base = { test: `pop_${strat}`, date: day.date, side: plan.side, entry_time: hhmm(entryMinute(plan)), exit_day: day.date,
-            extra: { spot_in: plan.spot, spot_out: exit.spot, stop: plan.stop, target: plan.target, nifty_pts: Math.round((plan.side === "CE" ? 1 : -1) * (exit.spot - plan.spot) * 100) / 100 } };
-          if (!expiry) { rows.push({ ...base, status: "SKIPPED", reason: "no expired-contract data" }); continue; }
-          const strike = atmStrike(plan.spot), key = await up.key(expiry, strike, plan.side);
-          if (!key) { rows.push({ ...base, status: "SKIPPED", reason: `strike ${strike} not listed` }); continue; }
-          const oc = await up.opt(key, day.date);
-          const ein = openAt(oc, day.date, hhmm(entryMinute(plan))), eout = openAt(oc, day.date, hhmm(exitMinute(exit)));
-          if (ein == null || eout == null) { rows.push({ ...base, status: "SKIPPED", reason: "no option price" }); continue; }
-          const entry = ein + SLIP, exitPx = Math.max(eout - SLIP, 0);
-          rows.push({ ...base, expiry, status: exit.reason, exit_time: hhmm(exitMinute(exit)), legs: { buy: { strike, key } },
-            entry_value: entry, exit_value: exitPx, pnl_rs: Math.round((exitPx - entry) * LOT - COST) });
+      for (const strat of strats) {
+        const plans = dayPlans(strat, ctx);
+        for (const itm of itms) {
+          let dayPnl = 0, stopped = false;
+          for (const { plan, exit } of plans) {
+            const base = { test: name(strat, itm), date: day.date, side: plan.side, entry_time: hhmm(entryMinute(plan)), exit_day: day.date,
+              extra: { spot_in: plan.spot, spot_out: exit.spot, stop: plan.stop, target: plan.target, itm, nifty_pts: Math.round((plan.side === "CE" ? 1 : -1) * (exit.spot - plan.spot) * 100) / 100 } as Record<string, unknown> };
+            if (stopped) { rows.push({ ...base, status: "SKIPPED", reason: "daily loss cap hit" }); continue; }
+            if (!expiry) { rows.push({ ...base, status: "SKIPPED", reason: "no expired-contract data" }); continue; }
+            const strike = atmStrike(plan.spot) + (plan.side === "CE" ? -1 : 1) * 50 * itm, key = await up.key(expiry, strike, plan.side);
+            if (!key) { rows.push({ ...base, status: "SKIPPED", reason: `strike ${strike} not listed` }); continue; }
+            const oc = await up.opt(key, day.date);
+            const inMin = hhmm(entryMinute(plan));
+            let outMin = hhmm(exitMinute(exit)), status: string = exit.reason;
+            const ein = openAt(oc, day.date, inMin);
+            if (ein == null) { rows.push({ ...base, status: "SKIPPED", reason: "no option price" }); continue; }
+            const entry = ein + SLIP;
+            if (cap) { // running loss check on the option's 1-min lows; exit at the next minute's open
+              for (const k of oc) {
+                const m = candleSlot(k.t);
+                if (k.t.slice(0, 10) !== day.date || m < inMin || m >= outMin) continue;
+                if (dayPnl + (k.l - SLIP - entry) * LOT - COST <= -cap) {
+                  const [hh, mm] = m.split(":").map(Number), nx = hh * 60 + mm + 1;
+                  outMin = `${String(Math.floor(nx / 60)).padStart(2, "0")}:${String(nx % 60).padStart(2, "0")}`; status = "CAP"; break;
+                }
+              }
+            }
+            const eout = openAt(oc, day.date, outMin);
+            if (eout == null) { rows.push({ ...base, status: "SKIPPED", reason: "no option price" }); continue; }
+            const exitPx = Math.max(eout - SLIP, 0), pnl = Math.round((exitPx - entry) * LOT - COST);
+            dayPnl += pnl; if (cap && (status === "CAP" || dayPnl <= -cap)) stopped = true;
+            rows.push({ ...base, expiry, status, exit_time: outMin, legs: { buy: { strike, key } }, entry_value: entry, exit_value: exitPx, pnl_rs: pnl });
+          }
         }
       }
     }
-    const del = await db.from("option_bt").delete().like("test", "pop_%").gte("date", from).lte("date", to);
+    const del = await db.from("option_bt").delete().in("test", names).gte("date", from).lte("date", to);
     if (del.error) throw new Error(del.error.message);
     for (let i = 0; i < rows.length; i += 500) { const ins = await db.from("option_bt").insert(rows.slice(i, i + 500)); if (ins.error) throw new Error(ins.error.message); }
     const summary: Record<string, { trades: number; wins: number; pnl: number; skipped: number }> = {};
