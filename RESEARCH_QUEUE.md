@@ -1,0 +1,41 @@
+# Strategy research queue (owner, 24 Dec 2026)
+
+Backtests only: no orders, no alerts, no live effect. Pace: about **2 tests a week**, one at a time.
+Every test uses the same honest setup unless the owner says otherwise:
+Nifty 50 signals, 1 lot of the Nifty weekly option (ATM and 1 strike ITM), real expired-option prices,
+1-minute delay, 1 point slippage each side, ₹80 charges, all trades closed by 15:15, the strategy's own stop and target.
+Pass bar: profitable in **both halves** of the test period. Rules are written down before the run.
+
+## Done (2026, 1 lot)
+| Strategy | Result |
+|---|---|
+| OI / VIX / Greeks scalping (±10/15/20) | fail, about −₹220 a trade after costs |
+| ORB 5 / 15 / 30, previous-day high/low, pivot levels, VWAP pullback | all fail |
+| Supertrend (10,3) 5-min, ATM | +₹42,510, but most of it in Jan–Jun |
+| **Supertrend 5-min, 1 ITM, −₹2,000 daily cap** | **+₹26,514, both halves green: the only survivor** |
+| Supertrend with a stop at the day's levels (± next-level target) | fail |
+| 9:20 breakout-retest (5-min, 3-min, 1-min, 1:2 and 1:3) | all fail |
+
+## Next
+1. **Supertrend 1 ITM + cap on 2025** (an unseen year): the check that matters most.
+
+## Queue: Neeraj Joshi, "10 Trading Strategies That Work Every Day" (SMC / ICT)
+Source: http://www.youtube.com/watch?v=mnI8i_DLwSc. All use a 1:2 target. Higher-timeframe parts (1H/4H/Daily) are
+built from Nifty minute candles; entries on 5-min or 15-min, intraday only.
+| # | Strategy | Setup | Entry / stop |
+|---|---|---|---|
+| 1 | FVG (fair value gap) | 1H/4H big candle: gap between the candle before's low and the candle after's high | 15-min retrace into the gap; stop below the low |
+| 2 | CRT (candle range theory) | Last 1H/4H/Daily candle's high/low; the next candle sweeps one side and closes back inside | 5-min small FVG, enter on its tap; stop just beyond |
+| 3 | CISD | After an impulsive run, line at the close of the last opposite candle; a close beyond it = CISD | 5/15-min retest of the line; stop beyond the swing |
+| 4 | Liquidity sweep | 15-min swing high/low swept and closed back inside | Next candle; stop beyond the swept wick |
+| 5 | Fractal scalping | Williams fractal high/low on 4H | 5-min sweep and close back inside → next candle; stop at the extreme |
+| 6 | AMD model | Sideways range, false break, close back inside | Lower-timeframe FVG retest; stop beyond the level |
+| 7 | Order block | 1H last opposite candle before a strong impulse | 15-min entry on return to the block; stop beyond the block |
+| 8 | Breaker block | A failed order block flips (FVG confluence preferred) | 15-min retest; stop beyond the recent high/low |
+| 9 | IFVG / BPR | A broken FVG flips role; an opposite FVG in the same area = BPR | Retest (4H/1H, refined on 5-min); stop beyond |
+| 10 | Confluence | Liquidity sweep only when an FVG and a CISD line up in the same area | As in 4, with both filters |
+
+Before each test, "impulsive", "big candle", "sideways range" and "swing" get fixed numeric definitions
+(e.g. candle range ≥ 2× the 20-candle average; swing = 2 candles each side), written in the code header.
+
+Suggested order (the most mechanical first): 4 → 2 → 7 → 1 → 3 → 5 → 10 → 6 → 8 → 9.
