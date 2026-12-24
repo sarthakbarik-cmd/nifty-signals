@@ -35,6 +35,11 @@ built from Nifty minute candles; entries on 5-min or 15-min, intraday only.
 | 9 | IFVG / BPR | A broken FVG flips role; an opposite FVG in the same area = BPR | Retest (4H/1H, refined on 5-min); stop beyond |
 | 10 | Confluence | Liquidity sweep only when an FVG and a CISD line up in the same area | As in 4, with both filters |
 
+## Queue: Dhan channel (Dr. Priyanka), "3-Indicator Setup for Option Buying"
+Source: http://www.youtube.com/watch?v=rgVCDtx1yLc. Analysis on the underlying's spot chart (Nifty 50), 5-min
+candles, trade the ATM strike; aims to trade only when there's enough momentum/trend strength.
+The 3 indicators and their entry/stop/target rules are still to come from the owner (the summary was cut off).
+
 Before each test, "impulsive", "big candle", "sideways range" and "swing" get fixed numeric definitions
 (e.g. candle range ≥ 2× the 20-candle average; swing = 2 candles each side), written in the code header.
 
