@@ -18,6 +18,8 @@ Pass bar: profitable in **both halves** of the test period. Rules are written do
 
 ## Next
 1. **Supertrend 1 ITM + cap on 2025** (an unseen year): the check that matters most.
+2. **Dhan 3-indicator setup** (Supertrend + Fisher Transform + ADX), below.
+3. Then the SMC/ICT list in the suggested order.
 
 ## Queue: Neeraj Joshi, "10 Trading Strategies That Work Every Day" (SMC / ICT)
 Source: http://www.youtube.com/watch?v=mnI8i_DLwSc. All use a 1:2 target. Higher-timeframe parts (1H/4H/Daily) are
@@ -38,7 +40,19 @@ built from Nifty minute candles; entries on 5-min or 15-min, intraday only.
 ## Queue: Dhan channel (Dr. Priyanka), "3-Indicator Setup for Option Buying"
 Source: http://www.youtube.com/watch?v=rgVCDtx1yLc. Analysis on the underlying's spot chart (Nifty 50), 5-min
 candles, trade the ATM strike; aims to trade only when there's enough momentum/trend strength.
-The 3 indicators and their entry/stop/target rules are still to come from the owner (the summary was cut off).
+Rules (from the owner's summary), with the numbers fixed before testing:
+- **Supertrend (10, 3)**, 5-min Nifty spot: green → calls only, red → puts only.
+- **Fisher Transform (9)**: fresh momentum = the Fisher line crosses its trigger (previous value) upward for calls /
+  downward for puts, with the Fisher value between −1.0 and +1.0 ("near zero"). Choppy = an opposite cross in the
+  last 3 candles → ignore.
+- **ADX (14)** rising: ADX now > ADX 2 candles ago (either direction). Falling ADX → no entry.
+- **Entry**: all three agree on the signal candle → the NEXT 5-min candle must break the signal candle's high (calls)
+  / low (puts); filled at the next minute after the break. No break in that candle → cancelled. 09:30–14:30.
+- **Stop**: the lower low (calls) / higher high (puts) of the signal candle and the one before it.
+- **Exit**: Supertrend changes colour, or goes flat (line unchanged for 3 candles), or 15:15. One position at a time.
+- Variants: ATM (as in the video) and 1 ITM; with and without the −₹2,000 daily cap.
+Close to the only survivor so far (Supertrend + flip exit) with two extra filters, so it's queued right after the
+2025 check.
 
 Before each test, "impulsive", "big candle", "sideways range" and "swing" get fixed numeric definitions
 (e.g. candle range ≥ 2× the 20-candle average; swing = 2 candles each side), written in the code header.
