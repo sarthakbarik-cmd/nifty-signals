@@ -384,7 +384,7 @@ async function ironCondor(db: ReturnType<typeof admin>, month: string) {
     }
   }
   const ce = pickWing(cands.CE, "CE"), pe = pickWing(cands.PE, "PE");
-  if (!ce || !pe) { await save(tests.map((test) => ({ ...base, test, expiry, status: "SKIPPED", reason: "strikes not found" }))); return { month, day, skipped: "strikes", cands }; }
+  if (!ce || !pe) { await save(tests.map((test) => ({ ...base, test, expiry, status: "SKIPPED", reason: "strikes not found" }))); return { month, day, skipped: "strikes", cands, expiry, S, atm, dbg: await (async () => { const k = await up.key(expiry, atm + 500, "CE"); return { key: k, n: k ? (await up.opt(k, day)).length : -1, sample: k ? (await up.opt(k, day)).slice(0, 2) : null, exp: (await up.expiries()).filter((e) => e.slice(0, 7) >= day.slice(0, 7)).slice(0, 12) }; })() }; }
   const legs: Leg[] = [
     { key: ce.short.key, strike: ce.short.strike, type: "CE", side: "S", entry: ce.short.px - SLIP },
     { key: ce.long.key, strike: ce.long.strike, type: "CE", side: "B", entry: ce.long.px + SLIP },
