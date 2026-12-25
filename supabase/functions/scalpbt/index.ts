@@ -6,6 +6,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { atmStrike } from "../_shared/optbt.ts";
+import { researchToken } from "../_shared/research_token.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const enc = (s: string) => encodeURIComponent(s);
@@ -42,8 +43,8 @@ Deno.serve(async (req) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from || addDays(from, 14) < to) {
     return json({ error: "from/to must be dates, at most 14 days apart" }, 400);
   }
-  const { data: token } = await db.rpc("srv_get_token");
-  if (!token) return json({ error: "no Upstox token" }, 412);
+  const token = await researchToken(db);
+  if (!token) return json({ error: "no Upstox token (neither Analytics nor daily login)" }, 412);
   const tk = token as string;
   try {
     const expiries = ((await get(tk, `/v2/expired-instruments/expiries?instrument_key=${enc(N50)}`)).data ?? [] as string[]).sort();

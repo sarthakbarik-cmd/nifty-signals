@@ -11,6 +11,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { atrSeries, ema, evaluateSetup, settingsFrom, type Side } from "../_shared/strategy.ts";
 import { candleDate, candleSlot } from "../_shared/time.ts";
 import { dayLevels, openingRange, planV2, simulateHold, simulateV2, V2_DEFAULTS, type V2Opts } from "../_shared/trv2.ts";
+import { researchToken } from "../_shared/research_token.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const enc = (s: string) => encodeURIComponent(s);
@@ -98,8 +99,8 @@ Deno.serve(async (req) => {
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to);
-  const { data: token } = await db.rpc("srv_get_token");
-  if (!token) return json({ error: "no Upstox token" }, 412);
+  const token = await researchToken(db);
+  if (!token) return json({ error: "no Upstox token (neither Analytics nor daily login)" }, 412);
   const up = new Up(token as string), rows: Record<string, unknown>[] = [];
   try {
     await up.init();

@@ -6,6 +6,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import type { Candle } from "../_shared/candles.ts";
 import { EMA_VARIANTS, emaTrades, openAt } from "../_shared/emax.ts";
 import { atmStrike, closeAt, LOT, pickExpiry } from "../_shared/optbt.ts";
+import { researchToken } from "../_shared/research_token.ts";
 
 const COST = 125; // ₹ per round trip (charges + slippage), same as the earlier naked-option test
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -65,8 +66,8 @@ Deno.serve(async (req) => {
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to);
-  const { data: token } = await db.rpc("srv_get_token");
-  if (!token) return json({ error: "no Upstox token" }, 412);
+  const token = await researchToken(db);
+  if (!token) return json({ error: "no Upstox token (neither Analytics nor daily login)" }, 412);
   const up = new Up(token as string);
   try {
     const { data: hol } = await db.from("app_config").select("value").eq("key", "holidays").maybeSingle();

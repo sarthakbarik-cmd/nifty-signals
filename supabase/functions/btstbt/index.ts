@@ -6,6 +6,7 @@
 //  • Fills: open of the decision minute (or the last traded price before it). Costs: ₹100 per day + 0.1 pt slippage per leg per side.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
+import { researchToken } from "../_shared/research_token.ts";
 
 interface Candle { t: string; o: number; h: number; l: number; c: number }
 const LOT = 65, COST = 100, SLIP = 0.1, TARGET = 5, STEP = 50;
@@ -90,8 +91,8 @@ Deno.serve(async (req) => {
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to);
-  const { data: token } = await db.rpc("srv_get_token");
-  if (!token) return json({ error: "no Upstox token" }, 412);
+  const token = await researchToken(db);
+  if (!token) return json({ error: "no Upstox token (neither Analytics nor daily login)" }, 412);
   const up = new Up(token as string);
   try {
     const expiries = (await up.expiries()).sort();

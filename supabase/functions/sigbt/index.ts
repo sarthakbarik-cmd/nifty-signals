@@ -7,6 +7,7 @@ import type { Candle } from "../_shared/candles.ts";
 import { capPerDay, morningBias, scanSignals, trackIndex } from "../_shared/signals.ts";
 import { computeLevels } from "../_shared/levels.ts";
 import { candleDate } from "../_shared/time.ts";
+import { researchToken } from "../_shared/research_token.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const enc = (s: string) => encodeURIComponent(s);
@@ -41,8 +42,8 @@ Deno.serve(async (req) => {
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to);
-  const { data: token } = await db.rpc("srv_get_token");
-  if (!token) return json({ error: "no Upstox token" }, 412);
+  const token = await researchToken(db);
+  if (!token) return json({ error: "no Upstox token (neither Analytics nor daily login)" }, 412);
   try {
     const c1 = await nifty1m(token as string, addDays(from, -10), to);
     const testDays = new Set(c1.map((c) => candleDate(c.t)).filter((d) => d >= from && d <= to));

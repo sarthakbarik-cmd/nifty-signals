@@ -5,6 +5,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 // @ts-ignore plain JS module
 import { testDay, testLevel, ZONE_DEFAULTS } from "../_shared/zones.js";
+import { researchToken } from "../_shared/research_token.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const enc = (s: string) => encodeURIComponent(s);
@@ -38,8 +39,8 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to), tol = Number(body.tol ?? 10), minTouches = Number(body.min ?? 2);
   const o = { ...ZONE_DEFAULTS, tol, minTouches }, bounce = Number(body.bounce ?? 15), brk = Number(body.brk ?? 10);
-  const { data: token } = await db.rpc("srv_get_token");
-  if (!token) return json({ error: "no Upstox token" }, 412);
+  const token = await researchToken(db);
+  if (!token) return json({ error: "no Upstox token (neither Analytics nor daily login)" }, 412);
   try {
     const bars = await nifty15(token as string, from, to);
     const byDay = new Map<string, Bar[]>();
