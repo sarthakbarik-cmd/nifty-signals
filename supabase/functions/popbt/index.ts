@@ -359,7 +359,7 @@ async function ironCondor(db: ReturnType<typeof admin>, month: string) {
   const t = await researchToken(db); if (!t) return { error: "no token" };
   const up = new Up(t), first = `${month}-01`;
   const n1 = await up.nifty1m(first, addDays(first, 9));
-  const day = n1[0]?.t.slice(0, 10); if (!day) return { month, error: "no trading day" };
+  const day = n1.map((k) => k.t.slice(0, 10)).find((d) => wd(d) < 5); if (!day) return { month, error: "no trading day" }; // skip weekend special sessions (Budget)
   const S = n1.find((k) => k.t.slice(0, 10) === day && minute(k.t) >= 15)?.o; if (!S) return { month, error: "no 09:30 spot" };
   // monthly = the latest expiry in the first month whose last expiry is ≥ entry + 35 days AND that has prices on the entry
   // day (e.g. 30 Apr 2025 is listed but empty; the real April monthly was 24 Apr)
@@ -383,10 +383,11 @@ async function ironCondor(db: ReturnType<typeof admin>, month: string) {
   const T = (Date.parse(`${expiry}T10:00:00Z`) - Date.parse(`${day}T04:00:00Z`)) / (365 * 864e5);
   const atm = Math.round(S / 100) * 100, cands: Record<"CE" | "PE", Cand[]> = { CE: [], PE: [] };
   for (const type of ["CE", "PE"] as const) {
-    for (let k = 1; k <= 30; k++) {
+    for (let k = 1, miss = 0; k <= 30 && miss < 3; k++) {
       const strike = type === "CE" ? atm + 100 * k : atm - 100 * k, key = await up.key(expiry, strike, type);
-      if (!key) continue;
-      const px = openAt(await up.opt(key, day), day, "09:30"); if (px == null || px <= 0.5) break;
+      if (!key) { miss++; continue; }
+      const px = openAt(await up.opt(key, day), day, "09:30"); if (px == null) { miss++; continue; } // no trade at 09:30 → try the next strike
+      if (px <= 0.5) break; miss = 0;
       const delta = deltaFromPrice(px, S, strike, T, type); if (delta == null) continue;
       cands[type].push({ strike, px, delta, key });
       if (delta < 0.10) break;
