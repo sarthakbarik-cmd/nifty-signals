@@ -15,9 +15,10 @@ Pass bar: profitable in **both halves** of the test period. Rules are written do
 | **Supertrend 5-min, 1 ITM, −₹2,000 daily cap** | **+₹26,514, both halves green: the only survivor** |
 | Supertrend with a stop at the day's levels (± next-level target) | fail |
 | 9:20 breakout-retest (5-min, 3-min, 1-min, 1:2 and 1:3) | all fail |
+| **Supertrend 1 ITM + cap on 2025 (unseen year, 25 Dec)** | **fail: −₹1,00,053, 194 trades, 25% wins, 10 of 12 months red (only Apr, Jun green), H1 −44,646 / H2 −55,407, worst run −₹99,039. The 2026 profit didn't repeat: no survivor left** |
 
 ## Next
-1. **Supertrend 1 ITM + cap on 2025** (an unseen year): the check that matters most.
+1. ~~Supertrend 1 ITM + cap on 2025~~: done, failed (above).
 2. **Dhan 3-indicator setup** (Supertrend + Fisher Transform + ADX), below.
 3. **Dhan masterclass, Strategy 1** (futures VWAP + VWMA + Supertrend, 3-min), below; Strategy 2 as a variant.
 4. **Walk-forward learning lab** (below), once tests 1–3 have added their rules to the library.
