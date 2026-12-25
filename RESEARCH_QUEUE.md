@@ -68,6 +68,27 @@ built from Nifty minute candles; entries on 5-min or 15-min, intraday only.
 | 9 | IFVG / BPR | A broken FVG flips role; an opposite FVG in the same area = BPR | Retest (4H/1H, refined on 5-min); stop beyond |
 | 10 | Confluence | Liquidity sweep only when an FVG and a CISD line up in the same area | As in 4, with both filters |
 
+**Objective versions tested (25 Dec 2026)**, Nifty spot; 15m / 1H (from 09:15) / 4H (09:15–13:15, 13:15–15:30)
+built from 5-min bars. Signal candles 09:30–14:30, entry on the signal candle's close (option fill 2 min later), target
+2R, risk 5–80 pts (else skip), one position at a time, 15:15 exit, ATM and 1 ITM, with/without the −₹2,000 cap.
+- **SMC1 FVG**: 1H gap ≥ 10 pts (3rd candle's low − 1st candle's high, or mirrored). A later 15m candle dips into the
+  gap (low ≤ gap top) and closes bullish above the gap bottom → CE; stop = gap bottom − 5. A 15m close through the
+  gap retires it; each gap trades once.
+- **SMC2 CRT**: a 1H candle trades above the previous hour's high and closes back inside its range → PE; stop = its
+  high + 2 (mirrored for lows). Entered on the 1H close (the video's 5-min FVG refinement not used).
+- **SMC3 CISD**: ≥ 3 same-colour 5-min candles moving ≥ 25 pts; line = the run's first open; a close beyond the line
+  within 6 candles = CISD; entry on a retest within the next 6 candles (touch the line ± 2, close back beyond);
+  stop = the run's extreme ± 2.
+- **SMC4 Liquidity sweep**: confirmed 15m swing high/low (2 candles each side), not yet taken out; a 15m candle trades
+  beyond it and closes back inside → trade the reversal; stop = that candle's wick ± 2.
+- **SMC5 Fractal**: as SMC4 but the levels are 4H Williams fractals from earlier days, sweep and close back on 5-min.
+- **SMC7 Order block**: 1H last opposite candle before a 1H candle that closes beyond it with range ≥ 1.5 × the
+  average of the previous 10 hours; a later 15m candle returns into the block and closes in the impulse direction
+  → entry; stop = beyond the block ± 2; each block trades once, retired on a close through it.
+- **Not tested** (need judgment that can't be fixed fairly): 6 AMD (what counts as "the range"), 8 breaker block and
+  9 IFVG/BPR (which failed block/gap "flips" count, and confluence), 10 confluence (stacks 3 discretionary filters;
+  can be built later from SMC4 + SMC1 + SMC3 if any of them shows an edge).
+
 ## Queue: Dhan channel (Dr. Priyanka), "3-Indicator Setup for Option Buying"
 Source: http://www.youtube.com/watch?v=rgVCDtx1yLc. Analysis on the underlying's spot chart (Nifty 50), 5-min
 candles, trade the ATM strike; aims to trade only when there's enough momentum/trend strength.
