@@ -93,6 +93,23 @@ Deno.serve(async (req) => {
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   if (body.check === "analytics") return json(await analyticsCheck());
+  if (body.check === "futures") {
+    const t = await researchToken(db); if (!t) return json({ error: "no token" }, 412);
+    const g = async (path: string) => { const r = await fetch(`https://api.upstox.com${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${t}` } }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
+    const out: Record<string, unknown> = {};
+    for (const ex of [String(body.expiry ?? "2025-06-26")]) {
+      const c = await g(`/v2/expired-instruments/future/contract?instrument_key=${enc("NSE_INDEX|Nifty 50")}&expiry_date=${ex}`);
+      const fut = (c.j?.data ?? [])[0];
+      out[ex] = { contract_status: c.status, n: (c.j?.data ?? []).length, key: fut?.instrument_key ?? null, err: c.j?.errors?.[0]?.message ?? null };
+      if (fut?.instrument_key) {
+        const day = String(body.day ?? "2025-06-13");
+        const h = await g(`/v2/expired-instruments/historical-candle/${enc(fut.instrument_key)}/1minute/${day}/${day}`);
+        const cs = h.j?.data?.candles ?? [];
+        (out[ex] as any).candles = { status: h.status, rows: cs.length, sample: cs.slice(0, 2) };
+      }
+    }
+    return json(out);
+  }
   const from = String(body.from), to = String(body.to);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from || addDays(from, 40) < to) {
     return json({ error: "from/to must be dates, at most 40 days apart" }, 400);
