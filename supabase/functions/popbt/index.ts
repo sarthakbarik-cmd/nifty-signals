@@ -63,11 +63,35 @@ class Up {
   }
 }
 
+/** owner 25 Dec 2026: does the long-lived read-only Analytics token reach the data our research uses?
+ *  Returns HTTP status and row counts only, never the token. */
+async function analyticsCheck(): Promise<Record<string, unknown>> {
+  const t = Deno.env.get("UPSTOX_ANALYTICS_TOKEN")?.trim();
+  if (!t) return { token_found: false };
+  const call = async (path: string) => {
+    const r = await fetch(`https://api.upstox.com${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${t}` } });
+    const j = await r.json().catch(() => ({})) as any;
+    const d = j?.data;
+    return { status: r.status, rows: Array.isArray(d) ? d.length : Array.isArray(d?.candles) ? d.candles.length : null, error: j?.errors?.[0]?.message ?? null };
+  };
+  const nifty = `/v3/historical-candle/${enc("NSE_INDEX|Nifty 50")}/minutes/1/2025-06-13/2025-06-13`;
+  const expiries = await call(`/v2/expired-instruments/expiries?instrument_key=${enc("NSE_INDEX|Nifty 50")}`);
+  const contracts = await call(`/v2/expired-instruments/option/contract?instrument_key=${enc("NSE_INDEX|Nifty 50")}&expiry_date=2025-06-19`);
+  let option: unknown = "skipped (no contracts)";
+  if (contracts.status === 200) {
+    const r = await fetch(`https://api.upstox.com/v2/expired-instruments/option/contract?instrument_key=${enc("NSE_INDEX|Nifty 50")}&expiry_date=2025-06-19`, { headers: { Accept: "application/json", Authorization: `Bearer ${t}` } });
+    const key = ((await r.json()).data ?? []).find((c: any) => c.strike_price === 24800 && c.instrument_type === "CE")?.instrument_key;
+    option = key ? await call(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/2025-06-13/2025-06-13`) : "no 24800 CE found";
+  }
+  return { token_found: true, nifty_1min: await call(nifty), expiries, option_contracts: contracts, expired_option_1min: option };
+}
+
 Deno.serve(async (req) => {
   const db = admin();
   const { data: okSecret } = await db.rpc("srv_check_cron_secret", { p_secret: req.headers.get("x-cron-secret") ?? "" });
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
+  if (body.check === "analytics") return json(await analyticsCheck());
   const from = String(body.from), to = String(body.to);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from || addDays(from, 40) < to) {
     return json({ error: "from/to must be dates, at most 40 days apart" }, 400);
