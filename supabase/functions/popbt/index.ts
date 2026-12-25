@@ -9,7 +9,7 @@ import type { Candle } from "../_shared/candles.ts";
 import { candleSlot } from "../_shared/time.ts";
 import { openAt } from "../_shared/emax.ts";
 import { atmStrike, LOT, pickExpiry } from "../_shared/optbt.ts";
-import { adx, type Bar, bars5, type Day, dayPlans, entryMinute, EXTRA, exitMinute, fisher, hhmm, STRATS, supertrendFull } from "../_shared/popbt.ts";
+import { adx, type Bar, bars5, barsN, type Day, dayPlans, mcIndicators, mcPlans, type VBar, entryMinute, EXTRA, exitMinute, fisher, hhmm, STRATS, supertrendFull } from "../_shared/popbt.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
 const COST = 80, SLIP = 1; // ₹ charges per round trip, points of slippage per side
@@ -53,6 +53,21 @@ class Up {
     const k = `${key}@${day}`;
     if (!this.oc.has(k)) this.oc.set(k, this.candles((await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${day}/${day}`)).data?.candles));
     return this.oc.get(k)!;
+  }
+  private fk = new Map<string, string | null>();
+  async futKey(expiry: string): Promise<string | null> {
+    if (!this.fk.has(expiry)) this.fk.set(expiry, ((await this.get(`/v2/expired-instruments/future/contract?instrument_key=${enc("NSE_INDEX|Nifty 50")}&expiry_date=${expiry}`)).data ?? [])[0]?.instrument_key ?? null);
+    return this.fk.get(expiry)!;
+  }
+  private fc = new Map<string, { i: number; o: number; h: number; l: number; c: number; v: number }[]>();
+  /** 1-min futures bars with volume for one day (i = minutes since 09:15). */
+  async fut1m(key: string, day: string) {
+    const k = `${key}@${day}`;
+    if (!this.fc.has(k)) {
+      const raw: any[][] = (await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${day}/${day}`)).data?.candles ?? [];
+      this.fc.set(k, raw.map((x) => ({ i: minute(String(x[0])), o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] || 0 })).filter((b) => b.i >= 0 && b.i <= 374).sort((a, b) => a.i - b.i));
+    }
+    return this.fc.get(k)!;
   }
   async nifty1m(from: string, to: string): Promise<Candle[]> {
     const out: Candle[] = [];
@@ -122,6 +137,7 @@ Deno.serve(async (req) => {
     const holidays = new Set<string>((hol?.value?.dates ?? []) as string[]);
     const expiries = (await up.expiries()).sort();
     const isTrading = (d: string) => (wd(d) < 5 && !holidays.has(d)) || expiries.includes(d);
+    const monthly = [...new Map(expiries.map((e) => [e.slice(0, 7), e])).values()].sort(); // last expiry of each month
     const prevTrading = (d: string) => { let p = addDays(d, -1); while (!isTrading(p)) p = addDays(p, -1); return p; };
 
     // Nifty days (with 3 weeks of warm-up for Supertrend and the previous day)
@@ -147,7 +163,28 @@ Deno.serve(async (req) => {
       const ctx = { prev: days[n - 1], day, b5: bars5(day), st };
       const expiry = pickExpiry(day.date, expiries, prevTrading);
       for (const strat of strats) {
-        const plans = dayPlans(strat, ctx);
+        let plans;
+        if (strat === "MC" || strat === "MCN") {
+          // current-month future (rolls to next month ON its expiry day); series = 2 previous trading days + today
+          const fexp = monthly.find((e) => e > day.date);
+          const fkey = fexp ? await up.futKey(fexp) : null;
+          if (!fkey) continue;
+          const ds = [days[n - 2]?.date, days[n - 1]?.date, day.date].filter(Boolean) as string[];
+          const fb: VBar[] = [];
+          let f1: Bar[] = [];
+          for (const d of ds) {
+            const m1 = await up.fut1m(fkey, d);
+            if (d === day.date) f1 = m1;
+            // 3-min bars with summed volume
+            for (const b of m1) {
+              const k = Math.floor(b.i / 3), cur = fb[fb.length - 1];
+              if (cur && cur.d === d && Math.floor(cur.i / 3) === k) { cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.i = b.i; cur.v += b.v; }
+              else fb.push({ ...b, d });
+            }
+          }
+          if (f1.length < 300) continue;
+          plans = mcPlans(strat, day, f1, fb, mcIndicators(fb));
+        } else plans = dayPlans(strat, ctx);
         for (const itm of itms) {
           let dayPnl = 0, stopped = false;
           for (const { plan, exit } of plans) {

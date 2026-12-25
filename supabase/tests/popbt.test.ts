@@ -130,3 +130,22 @@ Deno.test("DHAN3: entry on the next candle's break, stop = lower low of signal a
   assertEquals(res[0].exit.reason, "FLIP");
   assertEquals(res[0].exit.exitI, 154);
 });
+
+// ---- MC (owner 25 Dec 2026) ----
+import { mcIndicators, mcPlans, type VBar } from "../functions/_shared/popbt.ts";
+Deno.test("MC: VWAP resets each day; a fall then a strong rise gives a fresh CE after 09:45 with stop below entry", () => {
+  const mk = (d: string, px: (i: number) => number) => Array.from({ length: 125 }, (_, k) => {
+    const i = k * 3 + 2, p = px(k); return { i, o: p, h: p + 3, l: p - 3, c: p, v: 1000, d } as VBar;
+  });
+  const fb = [...mk("2026-03-02", (k) => 23000 - k), ...mk("2026-03-03", (k) => 22875 - k),
+    ...mk("2026-03-04", (k) => (k < 25 ? 22750 - 2 * k : 22700 + 8 * (k - 25)))];
+  const ind = mcIndicators(fb);
+  assertEquals(Math.abs(ind.vwap[125] - fb[125].c) < 0.01, true); // first bar of day 2: VWAP = its typical price
+  const f1 = Array.from({ length: 375 }, (_, i) => { const k = Math.floor(i / 3), p = k < 25 ? 22750 - 2 * k : 22700 + 8 * (k - 25); return { i, o: p, h: p + 3, l: p - 3, c: p }; });
+  const day = { date: "2026-03-04", bars: f1.map((b) => ({ ...b, c: b.c - 100 })) }; // spot ≈ futures − 100
+  const res = mcPlans("MC", day, f1, fb, ind);
+  assertEquals(res.length >= 1, true);
+  assertEquals(res[0].plan.side, "CE");
+  assertEquals(res[0].plan.sigI >= 30, true);
+  assertEquals((res[0].plan.stop ?? 1e9) < fb.find((b) => b.d === "2026-03-04" && b.i === res[0].plan.sigI)!.c, true);
+});

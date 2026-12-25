@@ -30,7 +30,7 @@ export const STRATS = ["ORB5", "ORB15", "ORB30", "PDHL", "LEVELS", "VWAP", "ST"]
 // entry close, minus 5 pts (short mirrored); no level within 80 pts → no trade.
 //   STL   level stop, otherwise exit on the Supertrend flip / 15:15.
 //   STLT  level stop + target at the next level beyond the entry (≥ 10 pts away), otherwise flip / 15:15.
-export const EXTRA = ["STL", "STLT", "R920", "R920P", "R920P3", "R920P1", "R920P1R3", "R920PR3", "DHAN3"] as const;
+export const EXTRA = ["STL", "STLT", "R920", "R920P", "R920P3", "R920P1", "R920P1R3", "R920PR3", "DHAN3", "MC", "MCN"] as const;
 // DHAN3 (Dhan 3-indicator setup, owner 25 Dec 2026), 5-min Nifty spot, signal candles 09:30–14:30:
 //   Supertrend(10,3) green → calls / red → puts; Fisher Transform(9) crosses its trigger (previous value) in that
 //   direction with the value within −1..+1, and no opposite cross in the 3 candles before; ADX(14) above its value
@@ -317,3 +317,67 @@ export function dayPlans(strat: string, ctx: Ctx): { plan: Plan; exit: Exit }[] 
 export const entryMinute = (p: Plan) => p.sigI + 2;
 export const exitMinute = (x: Exit) => (x.mode === "time" ? TIME_EXIT : x.exitI + (x.mode === "close" ? 2 : 1));
 export const hhmm = (i: number) => { const t = 555 + i; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
+
+// ---------------------------------------------------------------------------------------------------------------
+// MC — Dhan masterclass Strategy 1 (Dr. Gokul Chhabra; owner 25 Dec 2026). Signals on 3-min Nifty FUTURES (current
+// month, real volume); options priced from the Nifty spot strike. Rules fixed in RESEARCH_QUEUE.md:
+//   signal candles 09:45–14:30; CE when a 3-min close is above session VWAP, VWMA(20) and Supertrend(10,3) is green,
+//   fresh (the candle before was not already aligned); PE mirrored. Stop = a 3-min close beyond the Supertrend line
+//   (= flip). R = |close − Supertrend line| at the signal; once futures reach +1R the stop moves to cost (touch),
+//   Supertrend flip still exits; 15:15 time exit. After a cost exit, one re-entry while Supertrend keeps the same
+//   colour: a candle dips to VWMA (low ≤ VWMA, high ≥ VWMA for PE) and closes back with all three aligned.
+export interface VBar extends Bar { v: number; d: string }
+
+export function mcIndicators(b: VBar[]): { vwap: number[]; vwma: number[]; dir: number[]; line: number[] } {
+  const vwap: number[] = [], vwma: number[] = [];
+  let pv = 0, vv = 0;
+  for (let j = 0; j < b.length; j++) {
+    if (!j || b[j].d !== b[j - 1].d) { pv = 0; vv = 0; }
+    const tp = (b[j].h + b[j].l + b[j].c) / 3; pv += tp * b[j].v; vv += b[j].v;
+    vwap.push(vv ? pv / vv : tp);
+    const w = b.slice(Math.max(0, j - 19), j + 1), sv = w.reduce((a, x) => a + x.v, 0);
+    vwma.push(sv ? w.reduce((a, x) => a + x.c * x.v, 0) / sv : w.reduce((a, x) => a + x.c, 0) / w.length);
+  }
+  const st = supertrendFull(b);
+  return { vwap, vwma, dir: st.dir, line: st.line };
+}
+
+/** f1 = today's 1-min futures bars; fb/ind = multi-day 3-min futures bars and indicators; day = Nifty spot (strike + report). */
+export function mcPlans(strat: string, day: Day, f1: Bar[], fb: VBar[], ind: ReturnType<typeof mcIndicators>): { plan: Plan; exit: Exit }[] {
+  const out: { plan: Plan; exit: Exit }[] = [];
+  const { vwap, vwma, dir, line } = ind;
+  const spotAt = (i: number) => (day.bars.find((b) => b.i >= i) ?? last(day.bars))?.c ?? 0;
+  const align = (q: number) => (fb[q].c > vwap[q] && fb[q].c > vwma[q] && dir[q] > 0 ? 1 : fb[q].c < vwap[q] && fb[q].c < vwma[q] && dir[q] < 0 ? -1 : 0);
+  let busyUntil = -1, reentry = 0; // reentry: direction allowed for one VWMA-pullback re-entry
+  for (let j = 1; j < fb.length; j++) {
+    const sig = fb[j];
+    if (sig.d !== day.date) continue;
+    if (reentry && dir[j] !== reentry) reentry = 0;
+    if (sig.i < 30 || sig.i > 315 || sig.i <= busyUntil) continue;
+    const a = align(j);
+    if (!a) continue;
+    const fresh = align(j - 1) !== a || fb[j - 1].d !== sig.d;
+    const pull = reentry === a && (a > 0 ? sig.l <= vwma[j] : sig.h >= vwma[j]);
+    if (!fresh && !pull) continue;
+    if (pull) reentry = 0;
+    const long = a > 0, entry = sig.c, R = Math.abs(entry - line[j]);
+    if (R <= 0) continue;
+    // Supertrend flip (3-min close) after the signal
+    let flipI = 9999, flipQ = -1;
+    for (let q = j + 1; q < fb.length && fb[q].d === day.date; q++) if (dir[q] !== dir[j]) { flipI = fb[q].i; flipQ = q; break; }
+    let be = false, exit: Exit | null = null;
+    for (const m of f1) {
+      if (m.i < sig.i + 2) continue;
+      if (m.i >= TIME_EXIT) { exit = { exitI: TIME_EXIT, mode: "time", reason: "TIME", spot: spotAt(TIME_EXIT) }; break; }
+      if (be && (long ? m.l <= entry : m.h >= entry)) { exit = { exitI: m.i, mode: "touch", reason: "STOP", spot: spotAt(m.i) }; break; }
+      if (!be && (long ? m.h >= entry + R : m.l <= entry - R)) be = true;
+      if (m.i === flipI && flipI + 2 < TIME_EXIT) { exit = { exitI: m.i, mode: "close", reason: "FLIP", spot: spotAt(m.i) }; break; }
+    }
+    if (!exit) exit = { exitI: TIME_EXIT, mode: "time", reason: "TIME", spot: spotAt(TIME_EXIT) };
+    out.push({ plan: { strat, date: day.date, side: long ? "CE" : "PE", sigI: sig.i, spot: spotAt(sig.i), stop: line[j], target: null, trail: "ST" }, exit });
+    busyUntil = exit.exitI + (exit.mode === "close" ? 2 : 1);
+    reentry = exit.reason === "STOP" && strat === "MC" ? a : 0; // cost exit → one pullback re-entry (MC only; MCN = none)
+    void flipQ;
+  }
+  return out;
+}
