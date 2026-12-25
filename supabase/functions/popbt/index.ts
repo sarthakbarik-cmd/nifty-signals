@@ -51,7 +51,8 @@ class Up {
   private oc = new Map<string, Candle[]>();
   async opt(key: string, day: string): Promise<Candle[]> {
     const k = `${key}@${day}`;
-    if (!this.oc.has(k)) this.oc.set(k, this.candles((await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${day}/${day}`)).data?.candles));
+    // owner 25 Dec 2026: a contract-day Upstox keeps failing on → no price for that trade (SKIPPED), not a failed month
+    if (!this.oc.has(k)) this.oc.set(k, this.candles((await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${day}/${day}`).catch(() => ({})) as any).data?.candles));
     return this.oc.get(k)!;
   }
   private fk = new Map<string, string | null>();
@@ -64,7 +65,7 @@ class Up {
   async fut1m(key: string, day: string) {
     const k = `${key}@${day}`;
     if (!this.fc.has(k)) {
-      const raw: any[][] = (await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${day}/${day}`)).data?.candles ?? [];
+      const raw: any[][] = ((await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${day}/${day}`).catch(() => ({}))) as any).data?.candles ?? [];
       this.fc.set(k, raw.map((x) => ({ i: minute(String(x[0])), o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] || 0 })).filter((b) => b.i >= 0 && b.i <= 374).sort((a, b) => a.i - b.i));
     }
     return this.fc.get(k)!;
