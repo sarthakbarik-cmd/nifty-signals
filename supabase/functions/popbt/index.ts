@@ -149,6 +149,7 @@ async function l2Sim(db: any, body: Record<string, any>) {
       named("cost-to-cost at option +15", { ctc: "opt", ctcPts: 15 }),
       named("with OI-wall levels", { oiLevels: true }),
     ],
+    extra: (Array.isArray(body.configs) ? body.configs : []).map((o: Record<string, unknown>) => named(String(o.label ?? JSON.stringify(o)), o as Partial<L2Cfg>)),
     top10: all.slice(0, 10), bottom3: all.slice(-3), combos: all.length,
     median: all[Math.floor(all.length / 2)].total, positive: all.filter((x) => x.total > 0).length, detail,
   };
