@@ -168,3 +168,9 @@ Rules fixed before testing (`_shared/ic.ts`, `popbt` body `{"sim":"IC","month":"
   **NET** = loss ≥ credit at a close.
 - 1 lot of 65 for both years, ±1 point per leg each way, real charges per leg (STT on sells, brokerage, GST…).
 - Monthly entries can overlap (2 condors open at once ≈ double margin) — noted in the report.
+**Result (25 Dec), 21 monthly entries Jan 2025 – Oct 2026 (Apr 2026 skipped: Upstox has no 09:30 put prices):**
+- **LEG stop (short at 2.25×):** +₹4,000 total (2025 +775 / 2026 +3,225), 33% wins, avg win +₹11,640 / avg loss
+  −₹5,534, worst −₹9,995; 7 targets, 14 stops. With the 1:1.8 R:R filter: 14 trades, +₹8,206 (2025 +346 / 2026 +7,860).
+- **NET stop (loss = credit):** −₹83,617 (2025 −14,545 / 2026 −69,072), worst −₹20,844 → fail.
+- Avg max profit ₹15,994 / max loss ₹28,268 per lot → margin ≈ ₹40–60k. LEG ≈ +₹2,300 a year on that margin ≈ 4–5% a
+  year: below a fixed deposit, with month-to-month swings of −₹10k to +₹15k. Verdict: no edge worth the risk; not adopted.
