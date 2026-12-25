@@ -12,6 +12,7 @@ import { atmStrike, LOT, pickExpiry } from "../_shared/optbt.ts";
 import { adx, type Bar, bars5, barsN, type Day, dayPlans, exitFixed, mcIndicators, mcPlans, type VBar, entryMinute, EXTRA, exitMinute, fisher, hhmm, STRATS, supertrendFull } from "../_shared/popbt.ts";
 import { researchToken } from "../_shared/research_token.ts";
 import { type L2Cfg, simulateL2, type SimTrade } from "../_shared/l2sim.ts";
+import { type Cand, type DBar, deltaFromPrice, type Leg, pickWing, walkIC } from "../_shared/ic.ts";
 
 const COST = 80, SLIP = 1; // ₹ charges per round trip, points of slippage per side
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -55,6 +56,11 @@ class Up {
     // owner 25 Dec 2026: a contract-day Upstox keeps failing on → no price for that trade (SKIPPED), not a failed month
     if (!this.oc.has(k)) this.oc.set(k, this.candles((await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${day}/${day}`).catch(() => ({})) as any).data?.candles));
     return this.oc.get(k)!;
+  }
+  /** Daily candles of an expired contract over a range (owner 25 Dec 2026, iron condor hold). */
+  async optDays(key: string, from: string, to: string): Promise<{ d: string; o: number; h: number; l: number; c: number }[]> {
+    const r = (await this.get(`/v2/expired-instruments/historical-candle/${enc(key)}/day/${to}/${from}`).catch(() => ({}))) as any;
+    return this.candles(r.data?.candles).map((k) => ({ d: k.t.slice(0, 10), o: k.o, h: k.h, l: k.l, c: k.c }));
   }
   private fk = new Map<string, string | null>();
   async futKey(expiry: string): Promise<string | null> {
@@ -162,6 +168,7 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   if (body.check === "analytics") return json(await analyticsCheck());
   if (body.sim === "L2") return json(await l2Sim(db, body));
+  if (body.sim === "IC") return json(await ironCondor(db, String(body.month)));
   if (body.sim === "BIAS920") { // owner 25 Dec 2026: how often was the 09:20 CPR bias right? (Nifty only, read-only)
     const t = await researchToken(db); if (!t) return json({ error: "no token" }, 412);
     const up = new Up(t);
@@ -343,3 +350,64 @@ Deno.serve(async (req) => {
     return json({ error: (e as Error).message }, 500);
   }
 });
+
+/** owner 25 Dec 2026: monthly Nifty iron condor (Dhan video) for the month `YYYY-MM`, rules in RESEARCH_QUEUE.md.
+ *  Entry 09:30 on the month's first trading day; expiry = first monthly expiry ≥ entry + 35 days; sell ≈0.30Δ CE/PE,
+ *  buy ≈0.16Δ wings (100-point strikes); exits: 65% of credit (close), stop (LEG: a short at 2.25× entry intraday ·
+ *  NET: loss = credit at a close), time = last trading day ≤ expiry − 8. 1 lot (65), ±1 pt per leg, real charges. */
+async function ironCondor(db: ReturnType<typeof admin>, month: string) {
+  const t = await researchToken(db); if (!t) return { error: "no token" };
+  const up = new Up(t), first = `${month}-01`;
+  const n1 = await up.nifty1m(first, addDays(first, 9));
+  const day = n1[0]?.t.slice(0, 10); if (!day) return { month, error: "no trading day" };
+  const S = n1.find((k) => k.t.slice(0, 10) === day && minute(k.t) >= 15)?.o; if (!S) return { month, error: "no 09:30 spot" };
+  const monthly = new Map<string, string>();
+  for (const e of (await up.expiries()).sort()) monthly.set(e.slice(0, 7), e); // last expiry of each month
+  const expiry = [...monthly.values()].sort().find((e) => e >= addDays(day, 35));
+  const tests = ["pop_IC_LEG", "pop_IC_NET"];
+  const base = { date: day, entry_time: "09:30", side: "IC" };
+  const save = async (rows: Record<string, unknown>[]) => {
+    await db.from("option_bt").delete().in("test", tests).eq("date", day);
+    const ins = await db.from("option_bt").insert(rows); if (ins.error) throw new Error(ins.error.message);
+  };
+  if (!expiry) { await save(tests.map((test) => ({ ...base, test, status: "SKIPPED", reason: "expiry not expired yet / no data" }))); return { month, day, skipped: "no expiry" }; }
+  const T = (Date.parse(`${expiry}T10:00:00Z`) - Date.parse(`${day}T04:00:00Z`)) / (365 * 864e5);
+  const atm = Math.round(S / 100) * 100, cands: Record<"CE" | "PE", Cand[]> = { CE: [], PE: [] };
+  for (const type of ["CE", "PE"] as const) {
+    for (let k = 1; k <= 30; k++) {
+      const strike = type === "CE" ? atm + 100 * k : atm - 100 * k, key = await up.key(expiry, strike, type);
+      if (!key) continue;
+      const px = openAt(await up.opt(key, day), day, "09:30"); if (px == null || px <= 0.5) break;
+      const delta = deltaFromPrice(px, S, strike, T, type); if (delta == null) continue;
+      cands[type].push({ strike, px, delta, key });
+      if (delta < 0.10) break;
+    }
+  }
+  const ce = pickWing(cands.CE, "CE"), pe = pickWing(cands.PE, "PE");
+  if (!ce || !pe) { await save(tests.map((test) => ({ ...base, test, expiry, status: "SKIPPED", reason: "strikes not found" }))); return { month, day, skipped: "strikes", cands }; }
+  const legs: Leg[] = [
+    { key: ce.short.key, strike: ce.short.strike, type: "CE", side: "S", entry: ce.short.px - SLIP },
+    { key: ce.long.key, strike: ce.long.strike, type: "CE", side: "B", entry: ce.long.px + SLIP },
+    { key: pe.short.key, strike: pe.short.strike, type: "PE", side: "S", entry: pe.short.px - SLIP },
+    { key: pe.long.key, strike: pe.long.strike, type: "PE", side: "B", entry: pe.long.px + SLIP },
+  ];
+  const credit = legs.reduce((a, l) => a + (l.side === "S" ? l.entry : -l.entry), 0);
+  const width = Math.max(ce.long.strike - ce.short.strike, pe.short.strike - pe.long.strike);
+  const rr = Math.round(((width - credit) / credit) * 100) / 100;
+  const days = new Map<string, DBar[]>();
+  for (const l of legs) days.set(l.key, await up.optDays(l.key, day, expiry));
+  const tradeDays = [...new Set([...days.values()].flat().map((b) => b.d))].sort();
+  const exitDay = tradeDays.filter((d) => d <= addDays(expiry, -8)).pop() ?? tradeDays[tradeDays.length - 1];
+  const intraday = async (d: string) => new Map(await Promise.all(legs.map(async (l) => [l.key, await up.opt(l.key, d)] as const)));
+  const rows: Record<string, unknown>[] = [];
+  const out: Record<string, unknown> = { month, day, expiry, spot: S, credit: Math.round(credit * 10) / 10, width, rr };
+  for (const mode of ["LEG", "NET"] as const) {
+    const r = await walkIC(legs, days, day, { mode, stopMult: 2.25, targetFrac: 0.65, exitDay, slip: SLIP }, LOT, intraday);
+    out[mode] = r;
+    rows.push({ ...base, test: `pop_IC_${mode}`, expiry, status: r.reason, exit_day: r.exitDay, legs: legs.map((l) => ({ ...l, delta: [...cands.CE, ...cands.PE].find((c) => c.key === l.key)?.delta })),
+      entry_value: credit, exit_value: r.exitValue, pnl_rs: r.pnl,
+      extra: { spot_in: S, width, rr, rr_ok: rr <= 1.8, max_profit_rs: Math.round(credit * LOT), max_loss_rs: Math.round((width - credit) * LOT), charges: r.charges, planned_exit: exitDay } });
+  }
+  await save(rows);
+  return out;
+}

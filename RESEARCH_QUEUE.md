@@ -156,3 +156,15 @@ variant almost everywhere. → 2025 retest of OW6, OW4, OW1A running.
 **2025 retest (25 Dec): all fail.** OW6 LVL −₹31,832 (59 trades, 25% wins, 2/12 green; H1 −14,337 / H2 −17,495),
 OW6 S20T50 −₹26,872; OW4 S20T50 −₹32,667; OW1A S20 −₹48,753. Every variant of all three is negative in 2025 → the
 2026 profits were that year's market, not an edge. Batch 1 closed: no candidate.
+
+## Iron condor (Dhan video, owner 25 Dec 2026) — option SELLING, paper backtest only (owner asked explicitly)
+Rules fixed before testing (`_shared/ic.ts`, `popbt` body `{"sim":"IC","month":"YYYY-MM"}`):
+- Entry 09:30 on the first trading day of each month, Jan 2025 → Oct 2026 (later months' expiries haven't expired yet).
+- Expiry: first monthly expiry ≥ entry + 35 days (≈ 35–65 days out, "next monthly").
+- Sell the CE and PE nearest 0.30 delta; buy wings nearest 0.16 delta (100-point strikes; delta from each option's own
+  price, Black-Scholes, r 6.5%). R:R filter (max loss ÷ max profit ≤ 1.8) recorded, reported both with and without it.
+- Exits: profit at 65% of the credit (checked at each close) · time: last trading day ≤ expiry − 8 days, at the close ·
+  stop: **LEG** = either short trades at 2.25× its entry (1-min of that day, whole condor closed at that minute) or
+  **NET** = loss ≥ credit at a close.
+- 1 lot of 65 for both years, ±1 point per leg each way, real charges per leg (STT on sells, brokerage, GST…).
+- Monthly entries can overlap (2 condors open at once ≈ double margin) — noted in the report.
