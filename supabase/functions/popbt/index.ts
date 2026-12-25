@@ -361,9 +361,18 @@ async function ironCondor(db: ReturnType<typeof admin>, month: string) {
   const n1 = await up.nifty1m(first, addDays(first, 9));
   const day = n1[0]?.t.slice(0, 10); if (!day) return { month, error: "no trading day" };
   const S = n1.find((k) => k.t.slice(0, 10) === day && minute(k.t) >= 15)?.o; if (!S) return { month, error: "no 09:30 spot" };
-  const monthly = new Map<string, string>();
-  for (const e of (await up.expiries()).sort()) monthly.set(e.slice(0, 7), e); // last expiry of each month
-  const expiry = [...monthly.values()].sort().find((e) => e >= addDays(day, 35));
+  // monthly = the latest expiry in the first month whose last expiry is ≥ entry + 35 days AND that has prices on the entry
+  // day (e.g. 30 Apr 2025 is listed but empty; the real April monthly was 24 Apr)
+  const all = (await up.expiries()).sort(), S0 = Math.round(S / 100) * 100;
+  const months = [...new Set(all.map((e) => e.slice(0, 7)))].filter((m) => all.filter((e) => e.startsWith(m)).pop()! >= addDays(day, 35));
+  let expiry: string | undefined;
+  for (const m of months.slice(0, 2)) {
+    for (const e of all.filter((x) => x.startsWith(m) && x >= addDays(day, 28)).reverse()) {
+      const k = await up.key(e, S0, "CE");
+      if (k && (await up.opt(k, day)).length) { expiry = e; break; }
+    }
+    if (expiry) break;
+  }
   const tests = ["pop_IC_LEG", "pop_IC_NET"];
   const base = { date: day, entry_time: "09:30", side: "IC" };
   const save = async (rows: Record<string, unknown>[]) => {
