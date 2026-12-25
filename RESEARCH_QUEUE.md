@@ -17,13 +17,17 @@ Pass bar: profitable in **both halves** of the test period. Rules are written do
 | 9:20 breakout-retest (5-min, 3-min, 1-min, 1:2 and 1:3) | all fail |
 | **Supertrend 1 ITM + cap on 2025 (unseen year, 25 Dec)** | **fail: −₹1,00,053, 194 trades, 25% wins, 10 of 12 months red (only Apr, Jun green), H1 −44,646 / H2 −55,407, worst run −₹99,039. The 2026 profit didn't repeat: no survivor left** |
 | **Dhan 3-indicator (Supertrend + Fisher + ADX), 2025 + 2026, 25 Dec** | **fail in every variant: ATM −₹33,728 (2025) / −₹41,237 (2026); 1 ITM −₹36,438 / −₹42,816; with the −₹2,000 cap −₹30–38k a year. About 100–110 trades a year, 20–30% wins, 1–4 green months. Even in Nifty points it loses (−354 pts over 210 trades): no direction edge. Stops (43 trades) cost −₹52,701; most other exits come on the flat-Supertrend rule after ~27 min** |
+| **Dhan masterclass (3-min futures VWAP + VWMA20 + Supertrend), MC with VWMA re-entry / MCN without, 2025 + 2026, 25 Dec** | **fail in all 24 variants: −₹45k to −₹1.05 lakh a year (ATM / 1 ITM / 2 ITM, cap or not). ~430–490 trades a year (≈2 a day), 24–37% wins, 1–4 green months. Nifty points slightly positive without the cap (+1,300 to +3,250 pts a year) but options lose ~₹100–250 a trade: decay and costs eat the small moves. The VWMA re-entry hardly ever fires** |
+| **SMC/ICT, 6 objective versions (SMC1 FVG, SMC2 CRT, SMC3 CISD, SMC4 sweep, SMC5 fractal, SMC7 order block), 2025 + 2026, 25 Dec** | **none passes both years. Best-looking: SMC3 CISD +₹8–16k in 2025 but −₹24–51k in 2026; SMC7 order block +₹2.5–5k in 2025, −₹16.5k in 2026; SMC1 FVG 1 ITM + cap +₹6,552 in 2026, −₹7,174 in 2025. SMC2 / SMC4 −₹4k to −₹62k a year; SMC5 only ~10 trades a year, losing. (Jan–Feb 2025 SMC filled last.) 6 AMD, 8 breaker, 9 IFVG/BPR, 10 confluence skipped: need judgement** |
+| **Learning lab (walk-forward: each month take the strategy with the best score over the previous 6 months, ≥ 30 trades, score = total − 0.5 × worst run), Jul 2025 → Dec 2026, 25 Dec** | **fail: −₹35,064 over 18 forward months, 5 of 18 green. Last 6 months' winner usually lost the next month (e.g. Supertrend picked Mar–Aug 2026: +₹6k, +₹11k, then −₹12.7k, −₹3k, −₹9k). Past results don't carry forward: no lasting edge in any rule tested** |
 
 ## Next
 1. ~~Supertrend 1 ITM + cap on 2025~~: done, failed (above).
 2. ~~Dhan 3-indicator setup~~: done, failed (above).
-3. **Dhan masterclass, Strategy 1** (futures VWAP + VWMA + Supertrend, 3-min), below; Strategy 2 as a variant.
-4. **Walk-forward learning lab** (below), once tests 1–3 have added their rules to the library.
-5. Then the SMC/ICT list in the suggested order (each one that's tested also joins the lab's rule library).
+3. ~~Dhan masterclass~~: done, failed (above). Strategy 2 (Super Scalper) not testable: proprietary.
+4. ~~Walk-forward learning lab~~: done, failed (above).
+5. ~~SMC/ICT list~~: 6 objective versions done, all failed (above); 4 skipped (judgement).
+6. **Next (owner, 25 Dec): one trade a day — the owner enters, the app manages stop / cost / level trail / exit (plan L), shadow-tested first.**
 
 ## Portfolio step (Dhan "Hedge Fund Trick" video, owner 24 Dec 2026)
 Source: http://www.youtube.com/watch?v=TrIgZ5L7WrE. Combine strategies whose daily results have low (≈ 0) or
