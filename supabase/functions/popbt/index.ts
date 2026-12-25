@@ -29,8 +29,8 @@ function admin() {
 class Up {
   constructor(private token: string) {}
   async get(path: string): Promise<any> {
-    for (let a = 0; a < 4; a++) {
-      if (a) await new Promise((r) => setTimeout(r, 1500 * a));
+    for (let a = 0; a < 6; a++) {
+      if (a) await new Promise((r) => setTimeout(r, 2000 * 2 ** (a - 1))); // 2, 4, 8, 16, 32 s (Upstox 429 needs time)
       const r = await fetch(`https://api.upstox.com${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${this.token}` } });
       const t = await r.text();
       if (r.status === 429 || r.status >= 500) continue;
@@ -151,9 +151,10 @@ Deno.serve(async (req) => {
     // minute on the open trade, like the guard; once hit, that strategy stops for the day). Default = the original run.
     const strats: string[] = Array.isArray(body.strats) ? body.strats.filter((x: string) => ([...STRATS, ...EXTRA] as string[]).includes(x)) : [...STRATS];
     const itms: number[] = Array.isArray(body.itm) ? body.itm.map(Number).filter((x: number) => x >= 0 && x <= 3) : [0];
-    const cap = Math.max(0, Number(body.cap ?? 0));
-    const name = (strat: string, itm: number) => (itms.length === 1 && itms[0] === 0 && !cap ? `pop_${strat}` : `pop_${strat}_I${itm}${cap ? `_C${cap}` : ""}`);
-    const names = strats.flatMap((s) => itms.map((i) => name(s, i)));
+    // "caps":[0,2000] runs several cap settings in one call (same data, half the Upstox calls); "cap" still works
+    const caps: number[] = Array.isArray(body.caps) ? body.caps.map((x: unknown) => Math.max(0, Number(x) || 0)) : [Math.max(0, Number(body.cap ?? 0))];
+    const name = (strat: string, itm: number, cap: number) => (itms.length === 1 && itms[0] === 0 && !cap && caps.length === 1 ? `pop_${strat}` : `pop_${strat}_I${itm}${cap ? `_C${cap}` : ""}`);
+    const names = strats.flatMap((s) => itms.flatMap((i) => caps.map((c) => name(s, i, c))));
 
     const rows: Record<string, unknown>[] = [];
     for (let n = 1; n < days.length; n++) {
@@ -188,10 +189,10 @@ Deno.serve(async (req) => {
           if (f1.length < 300) continue;
           plans = mcPlans(strat, day, f1, fb, mcIndicators(fb));
         } else plans = dayPlans(strat, ctx);
-        for (const itm of itms) {
+        for (const cap of caps) for (const itm of itms) {
           let dayPnl = 0, stopped = false;
           for (const { plan, exit } of plans) {
-            const base = { test: name(strat, itm), date: day.date, side: plan.side, entry_time: hhmm(entryMinute(plan)), exit_day: day.date,
+            const base = { test: name(strat, itm, cap), date: day.date, side: plan.side, entry_time: hhmm(entryMinute(plan)), exit_day: day.date,
               extra: { spot_in: plan.spot, spot_out: exit.spot, stop: plan.stop, target: plan.target, itm, nifty_pts: Math.round((plan.side === "CE" ? 1 : -1) * (exit.spot - plan.spot) * 100) / 100 } as Record<string, unknown> };
             if (stopped) { rows.push({ ...base, status: "SKIPPED", reason: "daily loss cap hit" }); continue; }
             if (!expiry) { rows.push({ ...base, status: "SKIPPED", reason: "no expired-contract data" }); continue; }
