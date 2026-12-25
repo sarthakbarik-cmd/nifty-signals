@@ -30,7 +30,7 @@ export const STRATS = ["ORB5", "ORB15", "ORB30", "PDHL", "LEVELS", "VWAP", "ST"]
 // entry close, minus 5 pts (short mirrored); no level within 80 pts → no trade.
 //   STL   level stop, otherwise exit on the Supertrend flip / 15:15.
 //   STLT  level stop + target at the next level beyond the entry (≥ 10 pts away), otherwise flip / 15:15.
-export const EXTRA = ["STL", "STLT", "R920", "R920P", "R920P3", "R920P1", "R920P1R3", "R920PR3", "DHAN3", "MC", "MCN"] as const;
+export const EXTRA = ["STL", "STLT", "R920", "R920P", "R920P3", "R920P1", "R920P1R3", "R920PR3", "DHAN3", "MC", "MCN", "SMC1", "SMC2", "SMC3", "SMC4", "SMC5", "SMC7"] as const;
 // DHAN3 (Dhan 3-indicator setup, owner 25 Dec 2026), 5-min Nifty spot, signal candles 09:30–14:30:
 //   Supertrend(10,3) green → calls / red → puts; Fisher Transform(9) crosses its trigger (previous value) in that
 //   direction with the value within −1..+1, and no opposite cross in the 3 candles before; ADX(14) above its value
@@ -220,6 +220,7 @@ export function dayPlans(strat: string, ctx: Ctx): { plan: Plan; exit: Exit }[] 
     }
     return out;
   }
+  if (strat.startsWith("SMC") && ctx.st) return smcPlans(strat, day, ctx.st.bars as (Bar & { d?: string })[], free, take, out);
   if (!prev || prev.bars.length < 300) return out;
   const pH = Math.max(...prev.bars.map((b) => b.h)), pL = Math.min(...prev.bars.map((b) => b.l)), pC = last(prev.bars).c;
 
@@ -378,6 +379,116 @@ export function mcPlans(strat: string, day: Day, f1: Bar[], fb: VBar[], ind: Ret
     busyUntil = exit.exitI + (exit.mode === "close" ? 2 : 1);
     reentry = exit.reason === "STOP" && strat === "MC" ? a : 0; // cost exit → one pullback re-entry (MC only; MCN = none)
     void flipQ;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// SMC / ICT (Neeraj Joshi video; owner 24–25 Dec 2026), objective versions fixed in RESEARCH_QUEUE.md. Nifty spot,
+// higher timeframes built from 5-min bars (15m, 1H from 09:15, 4H = 09:15–13:15 / 13:15–15:30). Signal candles
+// 09:30–14:30, entry on the close (option fill 2 minutes later), stop as below, target 2R, risk 5–80 pts, one
+// position at a time, 15:15 exit.
+type DB = Bar & { d?: string };
+export function aggBars(b: DB[], n: number): DB[] {
+  const out: DB[] = [];
+  for (const x of b) {
+    const cur = out[out.length - 1];
+    if (cur && cur.d === x.d && Math.floor(cur.i / n) === Math.floor(x.i / n)) { cur.h = Math.max(cur.h, x.h); cur.l = Math.min(cur.l, x.l); cur.c = x.c; cur.i = x.i; }
+    else out.push({ ...x });
+  }
+  return out;
+}
+const swingHi = (b: DB[], p: number) => p >= 2 && p + 2 < b.length && b[p].h > b[p - 1].h && b[p].h > b[p - 2].h && b[p].h >= b[p + 1].h && b[p].h >= b[p + 2].h;
+const swingLo = (b: DB[], p: number) => p >= 2 && p + 2 < b.length && b[p].l < b[p - 1].l && b[p].l < b[p - 2].l && b[p].l <= b[p + 1].l && b[p].l <= b[p + 2].l;
+
+function smcPlans(strat: string, day: Day, b5: DB[], free: (b: Bar) => boolean,
+  take: (side: Side, bar: Bar, stop: number | null, target: number | null) => void, out: { plan: Plan; exit: Exit }[]) {
+  const T = (x: DB) => x.d === day.date && x.i >= 15 && x.i <= 315;
+  const go = (long: boolean, bar: DB, stop: number) => {
+    const r = long ? bar.c - stop : stop - bar.c;
+    if (r < 5 || r > 80 || !free(bar)) return false;
+    take(long ? "CE" : "PE", bar, stop, long ? bar.c + 2 * r : bar.c - 2 * r); return true;
+  };
+  // 4 liquidity sweep (15m swings) / 5 fractal (4H swings from earlier days, signal on 5m)
+  if (strat === "SMC4" || strat === "SMC5") {
+    const sw = strat === "SMC4" ? aggBars(b5, 15) : aggBars(b5, 240);
+    const sig = strat === "SMC4" ? sw : b5;
+    for (let j = 0; j < sig.length; j++) {
+      const bar = sig[j]; if (!T(bar)) continue;
+      // candidate levels: confirmed swings (2 bars each side complete before this bar), not yet swept
+      const done = sw.filter((x, p) => p + 2 < sw.length && (sw[p + 2].d! < bar.d! || (sw[p + 2].d === bar.d && sw[p + 2].i < bar.i - (strat === "SMC4" ? 0 : 1e9))));
+      const idx = (x: DB) => sw.indexOf(x);
+      let fired = false;
+      for (let q = done.length - 1; q >= Math.max(0, done.length - 40) && !fired; q--) {
+        const p = idx(done[q]);
+        const after = (lv: number, hi: boolean) => b5.some((x) => (x.d! > sw[p].d! || (x.d === sw[p].d && x.i > sw[p + 2].i)) && (x.d! < bar.d! || (x.d === bar.d && x.i < bar.i - (strat === "SMC4" ? 14 : 4))) && (hi ? x.h > lv : x.l < lv));
+        if (swingHi(sw, p) && bar.h > sw[p].h && bar.c < sw[p].h && !after(sw[p].h, true)) fired = go(false, bar, bar.h + 2);
+        else if (swingLo(sw, p) && bar.l < sw[p].l && bar.c > sw[p].l && !after(sw[p].l, false)) fired = go(true, bar, bar.l - 2);
+      }
+    }
+    return out;
+  }
+  // 2 CRT on 1H: candle sweeps the previous hour's high (low) and closes back inside its range
+  if (strat === "SMC2") {
+    const h1 = aggBars(b5, 60);
+    for (let j = 1; j < h1.length; j++) {
+      const a = h1[j - 1], c = h1[j]; if (!T(c)) continue;
+      if (c.h > a.h && c.c < a.h && c.c > a.l) go(false, c, c.h + 2);
+      else if (c.l < a.l && c.c > a.l && c.c < a.h) go(true, c, c.l - 2);
+    }
+    return out;
+  }
+  // 3 CISD on 5m: ≥3 same-colour candles moving ≥25 pts; line = open of the run; a close beyond the line within 6
+  // candles = CISD; entry on a retest within the next 6 candles (touch line ± 2, close back beyond); stop = run extreme ± 2
+  if (strat === "SMC3") {
+    for (let k = 3; k < b5.length; k++) {
+      if (b5[k].d !== day.date) continue;
+      const up = (x: DB) => x.c > x.o, dn = (x: DB) => x.c < x.o;
+      for (const bull of [true, false]) {
+        const col = bull ? up : dn;
+        if (!col(b5[k]) || (k + 1 < b5.length && col(b5[k + 1]))) continue; // k = last candle of the run
+        let f = k; while (f - 1 >= 0 && b5[f - 1].d === day.date && col(b5[f - 1])) f--;
+        if (k - f + 1 < 3 || Math.abs(b5[k].c - b5[f].o) < 25) continue;
+        const line = b5[f].o, ext = bull ? Math.max(...b5.slice(f, k + 1).map((x) => x.h)) : Math.min(...b5.slice(f, k + 1).map((x) => x.l));
+        let m = -1;
+        for (let q = k + 1; q <= k + 6 && q < b5.length && b5[q].d === day.date; q++) if (bull ? b5[q].c < line : b5[q].c > line) { m = q; break; }
+        if (m < 0) continue;
+        for (let q = m + 1; q <= m + 6 && q < b5.length && b5[q].d === day.date; q++) {
+          const x = b5[q];
+          if (bull ? x.h >= line - 2 && x.c < line : x.l <= line + 2 && x.c > line) { if (T(x)) go(!bull, x, bull ? Math.max(ext, x.h) + 2 : Math.min(ext, x.l) - 2); break; }
+        }
+      }
+    }
+    return out;
+  }
+  // 1 FVG (1H gap ≥ 10 pts) and 7 order block (1H) → 15m return into the zone, closing back in the trend direction
+  if (strat === "SMC1" || strat === "SMC7") {
+    const h1 = aggBars(b5, 60), m15 = aggBars(b5, 15);
+    const zones: { long: boolean; top: number; bot: number; ready: DB; used: boolean }[] = [];
+    for (let j = 2; j < h1.length; j++) {
+      if (strat === "SMC1") {
+        const a = h1[j - 2], c = h1[j];
+        if (c.l - a.h >= 10) zones.push({ long: true, top: c.l, bot: a.h, ready: c, used: false });
+        if (a.l - c.h >= 10) zones.push({ long: false, top: a.l, bot: c.h, ready: c, used: false });
+      } else {
+        const k = h1[j - 1], n = h1[j], avg = h1.slice(Math.max(0, j - 11), j - 1).reduce((s2, x) => s2 + x.h - x.l, 0) / Math.max(1, Math.min(10, j - 1));
+        if (n.h - n.l < 1.5 * avg) continue;
+        if (k.c < k.o && n.c > k.h) zones.push({ long: true, top: k.h, bot: k.l, ready: n, used: false });
+        if (k.c > k.o && n.c < k.l) zones.push({ long: false, top: k.h, bot: k.l, ready: n, used: false });
+      }
+    }
+    const before = (z: DB, x: DB) => z.d! < x.d! || (z.d === x.d && z.i < x.i);
+    // walk every 15m bar (earlier days too) so zones already broken or already tapped are retired; trades only today
+    for (const x of m15) {
+      if (x.d! > day.date) break;
+      for (const z of zones) {
+        if (z.used || !before(z.ready, x)) continue;
+        if (z.long ? x.c < z.bot : x.c > z.top) { z.used = true; continue; } // closed through → invalid
+        if (z.long && x.l <= z.top && x.c > x.o && x.c > z.bot) { z.used = true; if (T(x)) go(true, x, z.bot - (strat === "SMC1" ? 5 : 2)); }
+        else if (!z.long && x.h >= z.bot && x.c < x.o && x.c < z.top) { z.used = true; if (T(x)) go(false, x, z.top + (strat === "SMC1" ? 5 : 2)); }
+      }
+    }
+    return out;
   }
   return out;
 }

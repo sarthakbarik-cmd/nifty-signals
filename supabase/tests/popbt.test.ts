@@ -149,3 +149,36 @@ Deno.test("MC: VWAP resets each day; a fall then a strong rise gives a fresh CE 
   assertEquals(res[0].plan.sigI >= 30, true);
   assertEquals((res[0].plan.stop ?? 1e9) < fb.find((b) => b.d === "2026-03-04" && b.i === res[0].plan.sigI)!.c, true);
 });
+
+// ---- SMC (owner 25 Dec 2026) ----
+type B5 = { i: number; o: number; h: number; l: number; c: number; d: string };
+function smcDay(today: (k: number) => { o: number; h: number; l: number; c: number }, flat = 105) {
+  const prev: B5[] = Array.from({ length: 75 }, (_, k) => ({ i: k * 5 + 4, o: flat, h: flat, l: flat, c: flat, d: "2026-03-02" }));
+  const cur: B5[] = Array.from({ length: 75 }, (_, k) => ({ i: k * 5 + 4, ...today(k), d: "2026-03-03" }));
+  const minutes = cur.flatMap((b) => Array.from({ length: 5 }, (_, m) => ({ i: b.i - 4 + m, o: b.c, h: b.c, l: b.c, c: b.c })));
+  return { prev: { date: "2026-03-02", bars: [] }, day: { date: "2026-03-03", bars: minutes }, b5: [], st: { bars: [...prev, ...cur], dir: [] as number[] } };
+}
+const f = (p: number) => ({ o: p, h: p, l: p, c: p });
+Deno.test("SMC2 CRT: an hour sweeps the previous hour's high and closes back inside → PE, stop above the wick, 2R", () => {
+  const ctx = smcDay((k) => (k === 2 ? { ...f(105), h: 110 } : k === 3 ? { ...f(105), l: 100 } : k === 15 ? { ...f(105), h: 115 } : f(105)));
+  const res = dayPlans("SMC2", ctx as never);
+  assertEquals(res.length, 1);
+  assertEquals([res[0].plan.side, res[0].plan.sigI, res[0].plan.stop, res[0].plan.target], ["PE", 119, 117, 81]);
+});
+Deno.test("SMC4 liquidity sweep: 15m swing high swept and closed back below → PE at that 15m close", () => {
+  const ctx = smcDay((k) => (k >= 12 && k <= 14 ? { ...f(105), h: 112 } : k === 30 ? { o: 105, h: 114, l: 105, c: 110 } : k === 31 ? f(109) : k === 32 ? { o: 109, h: 109, l: 108, c: 108 } : f(105)));
+  const res = dayPlans("SMC4", ctx as never);
+  assertEquals(res.length, 1);
+  assertEquals([res[0].plan.side, res[0].plan.sigI, res[0].plan.stop], ["PE", 164, 116]);
+});
+Deno.test("SMC1 FVG: 1H gap ≥ 10 pts, later 15m dips into it and closes bullish → CE, stop 5 below the gap", () => {
+  const ctx = smcDay((k) => {
+    if (k < 12) return k === 0 ? { ...f(102), h: 105 } : k === 1 ? { ...f(102), l: 100 } : f(102);
+    if (k < 24) { const c = 105 + (k - 11) * 25 / 12, o = 105 + (k - 12) * 25 / 12; return { o, h: c, l: o, c }; }
+    if (k < 36) return k === 24 ? { ...f(125), l: 120 } : k === 25 ? { ...f(125), h: 130 } : f(125);
+    return k === 36 ? { o: 118, h: 119, l: 115, c: 119 } : f(119);
+  }, 100);
+  const res = dayPlans("SMC1", ctx as never);
+  assertEquals(res.length, 1);
+  assertEquals([res[0].plan.side, res[0].plan.spot, res[0].plan.stop, res[0].plan.target], ["CE", 119, 100, 157]);
+});

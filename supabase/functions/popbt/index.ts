@@ -137,7 +137,6 @@ Deno.serve(async (req) => {
     const holidays = new Set<string>((hol?.value?.dates ?? []) as string[]);
     const expiries = (await up.expiries()).sort();
     const isTrading = (d: string) => (wd(d) < 5 && !holidays.has(d)) || expiries.includes(d);
-    const monthly = [...new Map(expiries.map((e) => [e.slice(0, 7), e])).values()].sort(); // last expiry of each month
     const prevTrading = (d: string) => { let p = addDays(d, -1); while (!isTrading(p)) p = addDays(p, -1); return p; };
 
     // Nifty days (with 3 weeks of warm-up for Supertrend and the previous day)
@@ -166,8 +165,12 @@ Deno.serve(async (req) => {
         let plans;
         if (strat === "MC" || strat === "MCN") {
           // current-month future (rolls to next month ON its expiry day); series = 2 previous trading days + today
-          const fexp = monthly.find((e) => e > day.date);
-          const fkey = fexp ? await up.futKey(fexp) : null;
+          // futures expiry = the latest option expiry of the month that has a futures contract (a later weekly can exist)
+          let fkey: string | null = null;
+          for (const mon of [...new Set(expiries.filter((e) => e > day.date).map((e) => e.slice(0, 7)))].slice(0, 2)) {
+            for (const e of expiries.filter((x) => x.startsWith(mon) && x > day.date).reverse()) { fkey = await up.futKey(e); if (fkey) break; }
+            if (fkey) break;
+          }
           if (!fkey) continue;
           const ds = [days[n - 2]?.date, days[n - 1]?.date, day.date].filter(Boolean) as string[];
           const fb: VBar[] = [];
