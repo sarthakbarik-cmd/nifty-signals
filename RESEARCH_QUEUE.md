@@ -16,10 +16,11 @@ Pass bar: profitable in **both halves** of the test period. Rules are written do
 | Supertrend with a stop at the day's levels (± next-level target) | fail |
 | 9:20 breakout-retest (5-min, 3-min, 1-min, 1:2 and 1:3) | all fail |
 | **Supertrend 1 ITM + cap on 2025 (unseen year, 25 Dec)** | **fail: −₹1,00,053, 194 trades, 25% wins, 10 of 12 months red (only Apr, Jun green), H1 −44,646 / H2 −55,407, worst run −₹99,039. The 2026 profit didn't repeat: no survivor left** |
+| **Dhan 3-indicator (Supertrend + Fisher + ADX), 2025 + 2026, 25 Dec** | **fail in every variant: ATM −₹33,728 (2025) / −₹41,237 (2026); 1 ITM −₹36,438 / −₹42,816; with the −₹2,000 cap −₹30–38k a year. About 100–110 trades a year, 20–30% wins, 1–4 green months. Even in Nifty points it loses (−354 pts over 210 trades): no direction edge. Stops (43 trades) cost −₹52,701; most other exits come on the flat-Supertrend rule after ~27 min** |
 
 ## Next
 1. ~~Supertrend 1 ITM + cap on 2025~~: done, failed (above).
-2. **Dhan 3-indicator setup** (Supertrend + Fisher Transform + ADX), below.
+2. ~~Dhan 3-indicator setup~~: done, failed (above).
 3. **Dhan masterclass, Strategy 1** (futures VWAP + VWMA + Supertrend, 3-min), below; Strategy 2 as a variant.
 4. **Walk-forward learning lab** (below), once tests 1–3 have added their rules to the library.
 5. Then the SMC/ICT list in the suggested order (each one that's tested also joins the lab's rule library).
