@@ -4,7 +4,7 @@
 //   • pg_cron:   header x-cron-secret == the random secret in Vault  -> premarket_check, daily_levels
 //   • dashboard: Authorization: Bearer <owner's Supabase JWT>        -> every action below
 //
-// Actions: premarket_check | daily_levels | request_token | test_telegram | login_url | backfill {from,to}
+// Actions: premarket_check | daily_levels | request_token | request_token_now | test_telegram | login_url | backfill {from,to}
 //          | token_reminder (09:05, silent resend) | preopen (09:09 morning brief) | post_market (16:00 evening report)  — owner 9 / 16 Dec 2026
 //          | refresh_premarket | today_candles | status   (Phase 4 scan/tracking live in the `paper` function)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -412,6 +412,8 @@ Deno.serve(async (req) => {
       if (action === "daily_levels") return json(await runJob(store, action, dailyLevels));
       if (action === "test_telegram") return json(await testTelegram(store));
       if (action === "request_token") return json(await scheduledTokenRequest(store));
+      // owner 25 Dec 2026: send the approval request now, even on a holiday (research runs need a token)
+      if (action === "request_token_now") return json(await requestToken(store, "schedule"));
       if (action === "token_reminder") return json(await runJob(store, action, tokenReminder));
       if (action === "preopen") return json(await runJob(store, action, (st) => morningJob(st)));
       if (action === "post_market") return json(await runJob(store, action, (st) => postMarketJob(st)));
