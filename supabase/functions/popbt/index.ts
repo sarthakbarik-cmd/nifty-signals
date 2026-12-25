@@ -162,6 +162,27 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   if (body.check === "analytics") return json(await analyticsCheck());
   if (body.sim === "L2") return json(await l2Sim(db, body));
+  if (body.sim === "BIAS920") { // owner 25 Dec 2026: how often was the 09:20 CPR bias right? (Nifty only, read-only)
+    const t = await researchToken(db); if (!t) return json({ error: "no token" }, 412);
+    const up = new Up(t);
+    const c1 = await up.nifty1m(String(body.from), String(body.to));
+    const byDay = new Map<string, Bar[]>();
+    for (const c of c1) { const m = minute(c.t); if (m < 0 || m > 374) continue; const d = c.t.slice(0, 10); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d)!.push({ i: m, o: c.o, h: c.h, l: c.l, c: c.c }); }
+    const ds = [...byDay.keys()].sort(); const rows: Record<string, unknown>[] = [];
+    for (let n = 1; n < ds.length; n++) {
+      const pb = byDay.get(ds[n - 1])!.sort((a, b) => a.i - b.i), b = byDay.get(ds[n])!.sort((a, b) => a.i - b.i);
+      if (pb.length < 300 || b.length < 300) continue;
+      const H = Math.max(...pb.map((x) => x.h)), L = Math.min(...pb.map((x) => x.l)), C = pb[pb.length - 1].c;
+      const P = (H + L + C) / 3; let bc = (H + L) / 2, tc = 2 * P - bc; if (bc > tc) [bc, tc] = [tc, bc];
+      const k920 = b.find((x) => x.i >= 5); if (!k920) continue;
+      const p = k920.o, bias = p >= bc && p <= tc ? "none" : p >= C - 20 && p <= C + 20 ? "none" : p > tc ? "bull" : "bear";
+      const at = (i: number) => (b.filter((x) => x.i <= i).pop() ?? b[b.length - 1]).c;
+      const after = b.filter((x) => x.i >= 5 && x.i <= 360);
+      rows.push({ d: ds[n], bias, w: Math.round((tc - bc) / p * 10000) / 100, m11: Math.round(at(105) - p), m1515: Math.round(at(360) - p),
+        up: Math.round(Math.max(...after.map((x) => x.h)) - p), dn: Math.round(p - Math.min(...after.map((x) => x.l))) });
+    }
+    return json({ days: rows.length, rows });
+  }
   if (body.check === "futures") {
     const t = await researchToken(db); if (!t) return json({ error: "no token" }, 412);
     const g = async (path: string) => { const r = await fetch(`https://api.upstox.com${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${t}` } }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
