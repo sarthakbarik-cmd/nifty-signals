@@ -147,3 +147,9 @@ per day, signals 09:20–14:30, all closed by 15:15. First pass: 2026 only; anyt
   (fill next minute; level target = pivot).
 - Exit variants on the option price: **S20T50** (SL 20, target 50) · **S20** (SL 20, else 15:15) · **T50** (target 50, no SL)
   · **NONE** (hold to 15:15) · **LVL** (SL 20 + the Nifty level target, for OW1B / OW2B / OW6).
+**Batch 1 results, 2026 (25 Dec):** candidate = **OW6** (no-trade-zone day: CE at a PDL touch / PE at a PDH touch):
+LVL (SL 20 + pivot target) +₹16,881, 40 trades, 45% wins, 9/12 green months, H1 +7,022 / H2 +9,859, best day +5,205;
+S20T50 +₹9,862, 9/12 green, H1 +3,190 / H2 +6,672. Near-misses: OW4 gap-down CE S20T50 +₹15,493 (H2 −2,892),
+OW1A PDL-break PE S20T50 +₹1,062. Fail (a half negative or one-day driven): OW1A S20 +30,365 (H2 −13,879), OW3 S20
++20,557 (H1 −12,006, one day +27,509), OW1B / OW2A / OW2B / OW5 mostly negative; holding with no SL is the worst
+variant almost everywhere. → 2025 retest of OW6, OW4, OW1A running.
