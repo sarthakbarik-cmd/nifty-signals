@@ -11,6 +11,7 @@ import { openAt } from "../_shared/emax.ts";
 import { atmStrike, LOT, pickExpiry } from "../_shared/optbt.ts";
 import { adx, type Bar, bars5, barsN, type Day, dayPlans, mcIndicators, mcPlans, type VBar, entryMinute, EXTRA, exitMinute, fisher, hhmm, STRATS, supertrendFull } from "../_shared/popbt.ts";
 import { researchToken } from "../_shared/research_token.ts";
+import { type L2Cfg, simulateL2, type SimTrade } from "../_shared/l2sim.ts";
 
 const COST = 80, SLIP = 1; // ₹ charges per round trip, points of slippage per side
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -103,12 +104,63 @@ async function analyticsCheck(): Promise<Record<string, unknown>> {
   return { token_found: true, nifty_1min: await call(nifty), expiries, option_contracts: contracts, expired_option_1min: option };
 }
 
+/** owner 25 Dec 2026: replay the owner's FIRST real trade of each day with the one-trade 2-lot exit plan (and variants).
+ *  Saved data only (trade_shadow, trade_candles, candles_1m, levels); no Upstox calls, no writes. */
+// deno-lint-ignore no-explicit-any
+async function l2Sim(db: any, body: Record<string, any>) {
+  const { data: ts } = await db.from("trade_shadow").select("date, seq, symbol, instrument_token, entry_time, entry, you").eq("status", "OK").order("date").order("entry_time");
+  const first = new Map<string, any>(); for (const t of ts ?? []) if (!first.has(t.date)) first.set(t.date, t);
+  const trades: (SimTrade & { you1: number })[] = [];
+  for (const t of first.values()) {
+    const [{ data: oc }, { data: nc }, { data: lv }] = await Promise.all([
+      db.from("trade_candles").select("candles").eq("date", t.date).eq("instrument_token", t.instrument_token).maybeSingle(),
+      db.from("candles_1m").select("candles").eq("date", t.date).eq("instrument", "NSE_INDEX|Nifty 50").maybeSingle(),
+      db.from("levels").select("*").eq("date", t.date).maybeSingle()]);
+    if (!oc?.candles || !nc?.candles || !lv) continue;
+    trades.push({ date: t.date, side: String(t.symbol).endsWith("CE") ? "CE" : "PE", entryHHMM: t.entry_time, entry: +t.entry, opt: oc.candles, nifty: nc.candles, levels: lv, you1: +(t.you?.rs ?? 0) });
+  }
+  const base: L2Cfg = { name: "L2", lots: 2, lot: 65, levelStop: true, buffer: 5, gap: 10, capRs: 2000, ctc: "level", ctcPts: 15, partial: true,
+    trail: "levels", thetaMin: null, oiLevels: false, slip: 0.5, endHHMM: "15:14" };
+  const run = (cfg: L2Cfg) => {
+    const rs = trades.map((t) => simulateL2(t, cfg)).filter((x) => x != null);
+    let cum = 0, peak = 0, dd = 0; for (const r of rs) { cum += r!.rs; peak = Math.max(peak, cum); dd = Math.min(dd, cum - peak); }
+    return { name: cfg.name, n: rs.length, total: cum, wins: rs.filter((r) => r!.rs > 0).length, worst: Math.min(...rs.map((r) => r!.rs)), best: Math.max(...rs.map((r) => r!.rs)), maxdd: dd, ctc: rs.filter((r) => r!.ctc).length };
+  };
+  const combos: L2Cfg[] = [];
+  for (const capRs of [1500, 2000, null]) for (const levelStop of [true, false]) {
+    if (!levelStop && capRs == null) continue;
+    for (const [ctc, ctcPts] of [["level", 0], ["opt", 10], ["opt", 15], ["opt", 20]] as const) for (const partial of [true, false])
+      for (const trail of ["levels", "hold"] as const) for (const thetaMin of [null, 30, 45]) for (const oiLevels of [false, true])
+        combos.push({ ...base, capRs, levelStop, ctc, ctcPts, partial, trail, thetaMin, oiLevels,
+          name: `${levelStop ? "lvlstop" : "nolvl"}+cap${capRs ?? "none"}|ctc:${ctc === "level" ? "level" : "+" + ctcPts}|${partial ? "book1" : "both"}|${trail}|theta:${thetaMin ?? "no"}|${oiLevels ? "oi" : "nooi"}` });
+  }
+  const all = combos.map(run).sort((a, b) => b.total - a.total);
+  const detail = trades.map((t) => ({ ...simulateL2(t, base), you_2lots: 2 * t.you1 }));
+  const named = (label: string, over: Partial<L2Cfg>) => ({ label, ...run({ ...base, ...over, name: label }) });
+  return {
+    trades: trades.length, you_first_2lots: trades.reduce((a, t) => a + 2 * t.you1, 0),
+    base: named("BASE: level stop + ₹2,000 cap, cost-to-cost at next level, book 1, trail levels", {}),
+    key: [
+      named("same, no partial (both lots to cost)", { partial: false }),
+      named("same, hold lot 2 (no trail) after cost", { trail: "hold" }),
+      named("same, theta 45 min", { thetaMin: 45 }),
+      named("same, cap ₹1,500", { capRs: 1500 }),
+      named("cap only ₹2,000 (no level stop)", { levelStop: false }),
+      named("cost-to-cost at option +15", { ctc: "opt", ctcPts: 15 }),
+      named("with OI-wall levels", { oiLevels: true }),
+    ],
+    top10: all.slice(0, 10), bottom3: all.slice(-3), combos: all.length,
+    median: all[Math.floor(all.length / 2)].total, positive: all.filter((x) => x.total > 0).length, detail,
+  };
+}
+
 Deno.serve(async (req) => {
   const db = admin();
   const { data: okSecret } = await db.rpc("srv_check_cron_secret", { p_secret: req.headers.get("x-cron-secret") ?? "" });
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   if (body.check === "analytics") return json(await analyticsCheck());
+  if (body.sim === "L2") return json(await l2Sim(db, body));
   if (body.check === "futures") {
     const t = await researchToken(db); if (!t) return json({ error: "no token" }, 412);
     const g = async (path: string) => { const r = await fetch(`https://api.upstox.com${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${t}` } }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
