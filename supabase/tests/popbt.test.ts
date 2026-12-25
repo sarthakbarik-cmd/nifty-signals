@@ -97,3 +97,36 @@ Deno.test("R920PR3: same setup with a 3R target", () => {
   const r = dayPlans("R920PR3", { prev: null, day, b5: bars5(day) });
   assertEquals(r[0].plan.target, 122 + 3 * 12);
 });
+
+// ---- DHAN3 (owner 25 Dec 2026) ----
+import { adx as adxF, fisher as fisherF } from "../functions/_shared/popbt.ts";
+Deno.test("fisher rises in an uptrend, adx is high in a steady trend", () => {
+  const b = Array.from({ length: 60 }, (_, k) => ({ i: k * 5 + 4, o: 100 + k, h: 101 + k, l: 99 + k, c: 100.5 + k }));
+  const f = fisherF(b), a = adxF(b);
+  assertEquals(f[59] > 1, true);
+  assertEquals(a[59] > 50, true);
+});
+Deno.test("DHAN3: entry on the next candle's break, stop = lower low of signal and previous candle; no break → no trade", () => {
+  const date = "2026-03-02";
+  // 5-min bars for the day (i = last minute of each bar); minute bars flat at each bar's close except the breaks
+  const N = 40, bars = Array.from({ length: N }, (_, k) => ({ i: k * 5 + 4, o: 100, h: 102, l: 98, c: 100, d: date }));
+  const dir = bars.map(() => 1), line = bars.map((_, k) => 90 + k * 0.5); // never flat
+  const fish = bars.map(() => 0), ax = bars.map((_, k) => k);             // ADX rising
+  // signal at bar 6 (i=34, 09:49): fisher cross up near zero; bar 5 makes fish[6]>fish[5]<=fish[4]
+  [0, 0.6, 0.5, 0.4, 0.3, 0.2, 0.35].forEach((v, k) => (fish[k] = v)); bars[5].l = 97; // 4-candle dip, then cross up
+  // second signal at bar 20 with no break in bar 21
+  [0.6, 0.5, 0.4, 0.3, 0.2, 0.35].forEach((v, k) => (fish[15 + k] = v));
+  const minutes: { i: number; o: number; h: number; l: number; c: number }[] = [];
+  for (let m = 0; m < 375; m++) minutes.push({ i: m, o: 100, h: 101, l: 99, c: 100 });
+  minutes[37].h = 103; // breaks bar 6's high (102) during bar 7 (minutes 35–39)
+  dir[30] = -1; // flip at bar 30 (i=154) → exit
+  const day = { date, bars: minutes };
+  const res = dayPlans("DHAN3", { prev: null, day, b5: [], st: { bars, dir, line, fish, adx: ax } });
+  assertEquals(res.length, 1);
+  assertEquals(res[0].plan.side, "CE");
+  assertEquals(entryMinute(res[0].plan), 38);
+  assertEquals(res[0].plan.spot, 102);
+  assertEquals(res[0].plan.stop, 97);
+  assertEquals(res[0].exit.reason, "FLIP");
+  assertEquals(res[0].exit.exitI, 154);
+});

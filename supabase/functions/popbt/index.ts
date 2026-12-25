@@ -9,7 +9,7 @@ import type { Candle } from "../_shared/candles.ts";
 import { candleSlot } from "../_shared/time.ts";
 import { openAt } from "../_shared/emax.ts";
 import { atmStrike, LOT, pickExpiry } from "../_shared/optbt.ts";
-import { type Bar, bars5, type Day, dayPlans, entryMinute, EXTRA, exitMinute, hhmm, STRATS, supertrend } from "../_shared/popbt.ts";
+import { adx, type Bar, bars5, type Day, dayPlans, entryMinute, EXTRA, exitMinute, fisher, hhmm, STRATS, supertrendFull } from "../_shared/popbt.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
 const COST = 80, SLIP = 1; // ₹ charges per round trip, points of slippage per side
@@ -113,7 +113,7 @@ Deno.serve(async (req) => {
     for (const c of c1) { const m = minute(c.t); if (m < 0 || m > 374) continue; const d = c.t.slice(0, 10); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d)!.push({ i: m, o: c.o, h: c.h, l: c.l, c: c.c }); }
     const days: Day[] = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, bars]) => ({ date, bars: bars.sort((a, b) => a.i - b.i) }));
     const stBars: (Bar & { d: string })[] = days.flatMap((d) => bars5(d).map((b) => ({ ...b, d: d.date })));
-    const st = { bars: stBars, dir: supertrend(stBars) };
+    const sf = supertrendFull(stBars), st = { bars: stBars, dir: sf.dir, line: sf.line, fish: fisher(stBars), adx: adx(stBars) };
 
     // Variants: which strategies, how deep in the money (strikes), and an optional daily loss cap in ₹ (checked every
     // minute on the open trade, like the guard; once hit, that strategy stops for the day). Default = the original run.

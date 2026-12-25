@@ -30,7 +30,13 @@ export const STRATS = ["ORB5", "ORB15", "ORB30", "PDHL", "LEVELS", "VWAP", "ST"]
 // entry close, minus 5 pts (short mirrored); no level within 80 pts → no trade.
 //   STL   level stop, otherwise exit on the Supertrend flip / 15:15.
 //   STLT  level stop + target at the next level beyond the entry (≥ 10 pts away), otherwise flip / 15:15.
-export const EXTRA = ["STL", "STLT", "R920", "R920P", "R920P3", "R920P1", "R920P1R3", "R920PR3"] as const;
+export const EXTRA = ["STL", "STLT", "R920", "R920P", "R920P3", "R920P1", "R920P1R3", "R920PR3", "DHAN3"] as const;
+// DHAN3 (Dhan 3-indicator setup, owner 25 Dec 2026), 5-min Nifty spot, signal candles 09:30–14:30:
+//   Supertrend(10,3) green → calls / red → puts; Fisher Transform(9) crosses its trigger (previous value) in that
+//   direction with the value within −1..+1, and no opposite cross in the 3 candles before; ADX(14) above its value
+//   2 candles ago. Entry when the NEXT 5-min candle breaks the signal candle's high (low), at the next minute.
+//   Stop = lower low (higher high) of the signal and previous candle. Exit: Supertrend flips, or its line is flat
+//   for 3 candles after entry, or 15:15. One position at a time.
 // 9:20 breakout-retest (owner's video, 24 Dec 2026): range = first 5-min candle (09:15–09:20). After a candle closes
 // beyond the range, wait for a retest (a candle's low/high within 5 pts of the broken level), then enter on a candle
 // closing back beyond the level — R920: any such candle; R920P / R920P3: only a bullish (bearish) engulfing or a
@@ -59,8 +65,10 @@ export function ema(xs: number[], n: number): number[] {
 }
 
 /** Supertrend direction (+1 up / −1 down) per bar, ATR by Wilder. */
-export function supertrend(b: Bar[], n = 10, mult = 3): number[] {
-  const dir: number[] = []; let atr = 0, fu = 0, fl = 0;
+export function supertrend(b: Bar[], n = 10, mult = 3): number[] { return supertrendFull(b, n, mult).dir; }
+/** Supertrend direction and line (lower band in an uptrend, upper band in a downtrend). */
+export function supertrendFull(b: Bar[], n = 10, mult = 3): { dir: number[]; line: number[] } {
+  const dir: number[] = [], line: number[] = []; let atr = 0, fu = 0, fl = 0;
   for (let j = 0; j < b.length; j++) {
     const tr = j ? Math.max(b[j].h - b[j].l, Math.abs(b[j].h - b[j - 1].c), Math.abs(b[j].l - b[j - 1].c)) : b[j].h - b[j].l;
     atr = j < n ? (atr * j + tr) / (j + 1) : (atr * (n - 1) + tr) / n;
@@ -69,8 +77,38 @@ export function supertrend(b: Bar[], n = 10, mult = 3): number[] {
     fl = j && (lo > fl || b[j - 1].c < fl) ? lo : (j ? fl : lo);
     const prev = j ? dir[j - 1] : 1;
     dir.push(prev === 1 ? (b[j].c < fl ? -1 : 1) : (b[j].c > fu ? 1 : -1));
+    line.push(dir[j] === 1 ? fl : fu);
   }
-  return dir;
+  return { dir, line };
+}
+
+/** Ehlers Fisher Transform (n) on the bar midpoint; the trigger is the previous value. */
+export function fisher(b: Bar[], n = 9): number[] {
+  const out: number[] = []; let v = 0;
+  for (let j = 0; j < b.length; j++) {
+    const w = b.slice(Math.max(0, j - n + 1), j + 1), hi = Math.max(...w.map((x) => x.h)), lo = Math.min(...w.map((x) => x.l));
+    const mid = (b[j].h + b[j].l) / 2;
+    v = 0.66 * ((hi > lo ? (mid - lo) / (hi - lo) : 0.5) - 0.5) + 0.67 * v;
+    v = Math.max(-0.999, Math.min(0.999, v));
+    out.push(0.5 * Math.log((1 + v) / (1 - v)) + 0.5 * (j ? out[j - 1] : 0));
+  }
+  return out;
+}
+
+/** ADX (n), Wilder smoothing. */
+export function adx(b: Bar[], n = 14): number[] {
+  const out: number[] = []; let tr = 0, pd = 0, md = 0, ax = 0;
+  for (let j = 0; j < b.length; j++) {
+    if (!j) { out.push(0); continue; }
+    const t = Math.max(b[j].h - b[j].l, Math.abs(b[j].h - b[j - 1].c), Math.abs(b[j].l - b[j - 1].c));
+    const up = b[j].h - b[j - 1].h, dn = b[j - 1].l - b[j].l;
+    const p = up > dn && up > 0 ? up : 0, m = dn > up && dn > 0 ? dn : 0;
+    tr = j <= n ? tr + t : tr - tr / n + t; pd = j <= n ? pd + p : pd - pd / n + p; md = j <= n ? md + m : md - md / n + m;
+    const dip = tr ? 100 * pd / tr : 0, dim = tr ? 100 * md / tr : 0, dx = dip + dim ? 100 * Math.abs(dip - dim) / (dip + dim) : 0;
+    ax = j < 2 * n ? (ax * (j - 1) + dx) / j : (ax * (n - 1) + dx) / n;
+    out.push(ax);
+  }
+  return out;
 }
 
 /** Walk Nifty minutes from `fromI` until stop / target / time. */
@@ -86,7 +124,7 @@ export function exitFixed(day: Day, p: Plan, fromI: number): Exit {
   return { exitI: lb.i, mode: "time", reason: "TIME", spot: lb.c };
 }
 
-interface Ctx { prev: Day | null; day: Day; b5: Bar[]; st?: { bars: Bar[]; dir: number[] } }
+interface Ctx { prev: Day | null; day: Day; b5: Bar[]; st?: { bars: Bar[]; dir: number[]; line?: number[]; fish?: number[]; adx?: number[] } }
 
 /** All plans for one strategy on one day, honouring "one position at a time" (exit computed with exitFixed / flips). */
 export function dayPlans(strat: string, ctx: Ctx): { plan: Plan; exit: Exit }[] {
@@ -144,6 +182,41 @@ export function dayPlans(strat: string, ctx: Ctx): { plan: Plan; exit: Exit }[] 
         }
         if (!st.dn.broken && b.c < L) st.dn.broken = true;
       }
+    }
+    return out;
+  }
+  if (strat === "DHAN3" && ctx.st?.line && ctx.st.fish && ctx.st.adx) {
+    const { bars, dir, line, fish, adx: ax } = ctx.st as Required<NonNullable<Ctx["st"]>>;
+    const D = (q: number) => (bars[q] as Bar & { d?: string }).d;
+    const cross = (q: number) => (fish[q] > fish[q - 1] && fish[q - 1] <= fish[q - 2] ? 1 : fish[q] < fish[q - 1] && fish[q - 1] >= fish[q - 2] ? -1 : 0);
+    for (let j = 5; j < bars.length - 1; j++) {
+      const sig = bars[j];
+      if (D(j) !== day.date || D(j + 1) !== day.date || sig.i < 15 || sig.i > 315 || sig.i <= busyUntil) continue;
+      const s = dir[j], c = cross(j);
+      if (c !== s || Math.abs(fish[j]) > 1 || [1, 2, 3].some((k) => cross(j - k) === -s) || !(ax[j] > ax[j - 2])) continue;
+      const long = s > 0, lvl = long ? sig.h : sig.l, nb = bars[j + 1];
+      const brk = day.bars.find((m) => m.i > sig.i && m.i <= nb.i && (long ? m.h > lvl : m.l < lvl));
+      if (!brk || brk.i + 1 >= TIME_EXIT) continue;
+      const stop = long ? Math.min(sig.l, bars[j - 1].l) : Math.max(sig.h, bars[j - 1].h);
+      const entryI = brk.i + 1;
+      // first 5-min close after entry where Supertrend flips or its line has been flat for 3 candles (all after the signal)
+      let closeExit: Exit | null = null;
+      for (let q = j + 1; q < bars.length && D(q) === day.date; q++) {
+        if (bars[q].i < entryI) continue;
+        if (bars[q].i + 2 >= TIME_EXIT) break;
+        if (dir[q] !== s) { closeExit = { exitI: bars[q].i, mode: "close", reason: "FLIP", spot: bars[q].c }; break; }
+        if (q - 2 > j && line[q] === line[q - 1] && line[q - 1] === line[q - 2]) { closeExit = { exitI: bars[q].i, mode: "close", reason: "FLIP", spot: bars[q].c }; break; }
+      }
+      let exit: Exit | null = null;
+      for (const m of day.bars) {
+        if (m.i < entryI) continue;
+        if (m.i >= TIME_EXIT) { exit = { exitI: TIME_EXIT, mode: "time", reason: "TIME", spot: m.o }; break; }
+        if (long ? m.l <= stop : m.h >= stop) { exit = { exitI: m.i, mode: "touch", reason: "STOP", spot: stop }; break; }
+        if (closeExit && m.i === closeExit.exitI) { exit = closeExit; break; }
+      }
+      if (!exit) { const lb = last(day.bars); exit = { exitI: lb.i, mode: "time", reason: "TIME", spot: lb.c }; }
+      out.push({ plan: { strat, date: day.date, side: long ? "CE" : "PE", sigI: brk.i - 1, spot: lvl, stop, target: null, trail: "ST" }, exit });
+      busyUntil = exit.exitI + (exit.mode === "close" ? 2 : 1);
     }
     return out;
   }
