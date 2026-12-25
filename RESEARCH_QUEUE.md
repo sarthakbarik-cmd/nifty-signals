@@ -153,3 +153,6 @@ S20T50 +₹9,862, 9/12 green, H1 +3,190 / H2 +6,672. Near-misses: OW4 gap-down C
 OW1A PDL-break PE S20T50 +₹1,062. Fail (a half negative or one-day driven): OW1A S20 +30,365 (H2 −13,879), OW3 S20
 +20,557 (H1 −12,006, one day +27,509), OW1B / OW2A / OW2B / OW5 mostly negative; holding with no SL is the worst
 variant almost everywhere. → 2025 retest of OW6, OW4, OW1A running.
+**2025 retest (25 Dec): all fail.** OW6 LVL −₹31,832 (59 trades, 25% wins, 2/12 green; H1 −14,337 / H2 −17,495),
+OW6 S20T50 −₹26,872; OW4 S20T50 −₹32,667; OW1A S20 −₹48,753. Every variant of all three is negative in 2025 → the
+2026 profits were that year's market, not an edge. Batch 1 closed: no candidate.
