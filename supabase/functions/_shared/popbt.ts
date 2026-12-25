@@ -30,7 +30,7 @@ export const STRATS = ["ORB5", "ORB15", "ORB30", "PDHL", "LEVELS", "VWAP", "ST"]
 // entry close, minus 5 pts (short mirrored); no level within 80 pts → no trade.
 //   STL   level stop, otherwise exit on the Supertrend flip / 15:15.
 //   STLT  level stop + target at the next level beyond the entry (≥ 10 pts away), otherwise flip / 15:15.
-export const EXTRA = ["STL", "STLT", "R920", "R920P", "R920P3", "R920P1", "R920P1R3", "R920PR3", "DHAN3", "MC", "MCN", "SMC1", "SMC2", "SMC3", "SMC4", "SMC5", "SMC7"] as const;
+export const EXTRA = ["STL", "STLT", "R920", "R920P", "R920P3", "R920P1", "R920P1R3", "R920PR3", "DHAN3", "MC", "MCN", "SMC1", "SMC2", "SMC3", "SMC4", "SMC5", "SMC7", "OW1A", "OW1B", "OW2A", "OW2B", "OW3", "OW4", "OW5", "OW6"] as const;
 // DHAN3 (Dhan 3-indicator setup, owner 25 Dec 2026), 5-min Nifty spot, signal candles 09:30–14:30:
 //   Supertrend(10,3) green → calls / red → puts; Fisher Transform(9) crosses its trigger (previous value) in that
 //   direction with the value within −1..+1, and no opposite cross in the 3 candles before; ADX(14) above its value
@@ -222,6 +222,7 @@ export function dayPlans(strat: string, ctx: Ctx): { plan: Plan; exit: Exit }[] 
   }
   if (strat.startsWith("SMC") && ctx.st) return smcPlans(strat, day, ctx.st.bars as (Bar & { d?: string })[], free, take, out);
   if (!prev || prev.bars.length < 300) return out;
+  if (strat.startsWith("OW")) return ownerPlans(strat, day, prev, b5);
   const pH = Math.max(...prev.bars.map((b) => b.h)), pL = Math.min(...prev.bars.map((b) => b.l)), pC = last(prev.bars).c;
 
   if (strat === "PDHL" || strat === "LEVELS") {
@@ -491,4 +492,53 @@ function smcPlans(strat: string, day: Day, b5: DB[], free: (b: Bar) => boolean,
     return out;
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Owner's ideas (25 Dec 2026), rules fixed in RESEARCH_QUEUE.md before testing. Nifty spot; the base exit is 15:15
+// (exit variants on the OPTION price are applied by popbt/index.ts); plan.target = a Nifty level for the "level" variant.
+//   OW1A 5-min close below PDL → PE · OW1B after that, a 5-min close back above PDL → CE (level target PDH)
+//   OW2A 5-min close above PDH → CE · OW2B after that, a 5-min close back below PDH → PE (level target PDL)
+//   OW3 gap up (open ≥ PDC + 50) → PE at 09:16 · OW4 gap down (open ≤ PDC − 50) → CE at 09:16
+//   OW5 gap-up day: after 09:30 a 5-min close above the first-15-min high → CE, below its low → PE (first one)
+//   OW6 no-trade-zone day (09:20 price inside CPR or within ±20 of PDC): Nifty touches PDL → CE, PDH → PE (target P)
+// Signals 09:20–14:30 (except OW3/OW4), one trade per idea per day.
+export function ownerPlans(strat: string, day: Day, prev: Day, b5: Bar[]): { plan: Plan; exit: Exit }[] {
+  const pH = Math.max(...prev.bars.map((b) => b.h)), pL = Math.min(...prev.bars.map((b) => b.l)), pC = last(prev.bars).c;
+  const open = day.bars[0]?.o; if (open == null) return [];
+  const tb = day.bars.find((b) => b.i === TIME_EXIT);
+  const timeExit: Exit = { exitI: TIME_EXIT, mode: "time", reason: "TIME", spot: tb?.o ?? last(day.bars).c };
+  const mk = (side: Side, sigI: number, spot: number, target: number | null) =>
+    [{ plan: { strat, date: day.date, side, sigI, spot, stop: null, target }, exit: timeExit }];
+  const win = (b: Bar) => b.i >= 9 && b.i <= 315;
+  if (strat === "OW3") return open >= pC + 50 ? mk("PE", -1, open, null) : [];
+  if (strat === "OW4") return open <= pC - 50 ? mk("CE", -1, open, null) : [];
+  if (strat === "OW1A" || strat === "OW2A") {
+    const hit = b5.find((b) => win(b) && (strat === "OW1A" ? b.c < pL : b.c > pH));
+    return hit ? mk(strat === "OW1A" ? "PE" : "CE", hit.i, hit.c, null) : [];
+  }
+  if (strat === "OW1B" || strat === "OW2B") {
+    const lo = strat === "OW1B";
+    const brk = b5.findIndex((b) => win(b) && (lo ? b.c < pL : b.c > pH));
+    if (brk < 0) return [];
+    const back = b5.slice(brk + 1).find((b) => win(b) && (lo ? b.c > pL : b.c < pH));
+    return back ? mk(lo ? "CE" : "PE", back.i, back.c, lo ? pH : pL) : [];
+  }
+  if (strat === "OW5") {
+    if (open < pC + 50) return [];
+    const f = day.bars.filter((b) => b.i < 15); if (f.length < 10) return [];
+    const h15 = Math.max(...f.map((b) => b.h)), l15 = Math.min(...f.map((b) => b.l));
+    const hit = b5.find((b) => b.i >= 15 && b.i <= 315 && (b.c > h15 || b.c < l15));
+    return hit ? mk(hit.c > h15 ? "CE" : "PE", hit.i, hit.c, null) : [];
+  }
+  if (strat === "OW6") {
+    const P = (pH + pL + pC) / 3; let bc = (pH + pL) / 2, tc = 2 * P - bc; if (bc > tc) [bc, tc] = [tc, bc];
+    const p920 = day.bars.find((b) => b.i >= 5)?.o; if (p920 == null) return [];
+    if (!((p920 >= bc && p920 <= tc) || (p920 >= pC - 20 && p920 <= pC + 20))) return [];
+    const m = day.bars.find((b) => b.i >= 5 && b.i <= 315 && (b.l <= pL || b.h >= pH));
+    if (!m) return [];
+    const ce = m.l <= pL; // touch → fill at the next minute's open (sigI = minute − 1 → entry = minute + 1)
+    return mk(ce ? "CE" : "PE", m.i - 1, ce ? pL : pH, P);
+  }
+  return [];
 }

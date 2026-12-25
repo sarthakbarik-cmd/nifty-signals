@@ -182,3 +182,28 @@ Deno.test("SMC1 FVG: 1H gap ≥ 10 pts, later 15m dips into it and closes bullis
   assertEquals(res.length, 1);
   assertEquals([res[0].plan.side, res[0].plan.spot, res[0].plan.stop, res[0].plan.target], ["CE", 119, 100, 157]);
 });
+
+// ---- owner's ideas (25 Dec 2026) ----
+import { ownerPlans } from "../functions/_shared/popbt.ts";
+const flatDay = (date: string, px: (i: number) => number) => ({ date, bars: Array.from({ length: 375 }, (_, i) => { const p = px(i); return { i, o: p, h: p + 2, l: p - 2, c: p }; }) });
+Deno.test("OW3/OW4: gap up → PE at 09:16, gap down → CE; small gap → nothing", () => {
+  const prev = flatDay("2026-03-02", () => 25000);
+  const up = flatDay("2026-03-03", () => 25080), dn = flatDay("2026-03-03", () => 24920), small = flatDay("2026-03-03", () => 25030);
+  const r = ownerPlans("OW3", up, prev, bars5(up));
+  assertEquals(r.length, 1); assertEquals(r[0].plan.side, "PE"); assertEquals(entryMinute(r[0].plan), 1);
+  assertEquals(ownerPlans("OW4", dn, prev, bars5(dn))[0].plan.side, "CE");
+  assertEquals(ownerPlans("OW3", small, prev, bars5(small)).length, 0);
+});
+Deno.test("OW1A/OW1B: break below PDL → PE; close back above → CE with target PDH", () => {
+  const prev = flatDay("2026-03-02", (i) => 25000 + (i % 2 ? 50 : -50)); // PDH ≈ 25052, PDL ≈ 24948
+  const day = flatDay("2026-03-03", (i) => (i < 30 ? 24990 : i < 60 ? 24930 : 24980));
+  const a = ownerPlans("OW1A", day, prev, bars5(day)), b = ownerPlans("OW1B", day, prev, bars5(day));
+  assertEquals(a[0].plan.side, "PE"); assertEquals(a[0].plan.sigI, 34);
+  assertEquals(b[0].plan.side, "CE"); assertEquals(b[0].plan.sigI, 64); assertEquals(b[0].plan.target, 25052);
+});
+Deno.test("OW6: no-trade-zone day touching PDL → CE at the next minute, target = pivot", () => {
+  const prev = flatDay("2026-03-02", (i) => 25000 + (i % 2 ? 50 : -50));
+  const day = flatDay("2026-03-03", (i) => (i < 100 ? 24990 : 24950)); // 09:20 price inside the CPR (24,967–25,000); touches PDL at i=100
+  const r = ownerPlans("OW6", day, prev, bars5(day));
+  assertEquals(r[0].plan.side, "CE"); assertEquals(entryMinute(r[0].plan), 101); assertEquals(r[0].plan.target != null, true);
+});

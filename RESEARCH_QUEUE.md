@@ -135,3 +135,15 @@ Before each test, "impulsive", "big candle", "sideways range" and "swing" get fi
 (e.g. candle range ≥ 2× the 20-candle average; swing = 2 candles each side), written in the code header.
 
 Suggested order (the most mechanical first): 4 → 2 → 7 → 1 → 3 → 5 → 10 → 6 → 8 → 9.
+
+## Owner's ideas, batch 1 (25 Dec 2026) — rules fixed before testing (OW1A … OW6 in popbt.ts)
+Nifty 50 signals (5-min closes unless noted), ATM weekly option, 1 lot, ±1 pt slippage, ₹80 charges, one trade per idea
+per day, signals 09:20–14:30, all closed by 15:15. First pass: 2026 only; anything that passes is retested on 2025.
+- **OW1A** 5-min close below the previous-day low → PE. **OW1B** after that, a 5-min close back above PDL → CE (level target PDH).
+- **OW2A** 5-min close above the previous-day high → CE. **OW2B** after that, a 5-min close back below PDH → PE (level target PDL).
+- **OW3** gap up (open ≥ previous close + 50) → PE at 09:16. **OW4** gap down (open ≤ previous close − 50) → CE at 09:16.
+- **OW5** gap-up day: after 09:30, a 5-min close above the first-15-min high → CE, below its low → PE (whichever first).
+- **OW6** no-trade-zone day (09:20 price inside the CPR or within ±20 of PDC): Nifty touches PDL → CE, PDH → PE
+  (fill next minute; level target = pivot).
+- Exit variants on the option price: **S20T50** (SL 20, target 50) · **S20** (SL 20, else 15:15) · **T50** (target 50, no SL)
+  · **NONE** (hold to 15:15) · **LVL** (SL 20 + the Nifty level target, for OW1B / OW2B / OW6).

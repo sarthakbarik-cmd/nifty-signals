@@ -9,7 +9,7 @@ import type { Candle } from "../_shared/candles.ts";
 import { candleSlot } from "../_shared/time.ts";
 import { openAt } from "../_shared/emax.ts";
 import { atmStrike, LOT, pickExpiry } from "../_shared/optbt.ts";
-import { adx, type Bar, bars5, barsN, type Day, dayPlans, mcIndicators, mcPlans, type VBar, entryMinute, EXTRA, exitMinute, fisher, hhmm, STRATS, supertrendFull } from "../_shared/popbt.ts";
+import { adx, type Bar, bars5, barsN, type Day, dayPlans, exitFixed, mcIndicators, mcPlans, type VBar, entryMinute, EXTRA, exitMinute, fisher, hhmm, STRATS, supertrendFull } from "../_shared/popbt.ts";
 import { researchToken } from "../_shared/research_token.ts";
 import { type L2Cfg, simulateL2, type SimTrade } from "../_shared/l2sim.ts";
 
@@ -229,7 +229,9 @@ Deno.serve(async (req) => {
     // "caps":[0,2000] runs several cap settings in one call (same data, half the Upstox calls); "cap" still works
     const caps: number[] = Array.isArray(body.caps) ? body.caps.map((x: unknown) => Math.max(0, Number(x) || 0)) : [Math.max(0, Number(body.cap ?? 0))];
     const name = (strat: string, itm: number, cap: number) => (itms.length === 1 && itms[0] === 0 && !cap && caps.length === 1 ? `pop_${strat}` : `pop_${strat}_I${itm}${cap ? `_C${cap}` : ""}`);
-    const names = strats.flatMap((s) => itms.flatMap((i) => caps.map((c) => name(s, i, c))));
+    // owner 25 Dec 2026: exit variants on the OPTION price (points): S20T50 · S20 · T50 · NONE · LVL (S20 + the plan's Nifty level target)
+    const exitsV: string[] = Array.isArray(body.exits) ? body.exits.map(String).filter((v: string) => ["S20T50", "S20", "T50", "NONE", "LVL"].includes(v)) : [];
+    const names = exitsV.length ? strats.flatMap((s) => exitsV.map((v) => `pop_${s}_${v}`)) : strats.flatMap((s) => itms.flatMap((i) => caps.map((c) => name(s, i, c))));
 
     const rows: Record<string, unknown>[] = [];
     for (let n = 1; n < days.length; n++) {
@@ -264,6 +266,33 @@ Deno.serve(async (req) => {
           if (f1.length < 300) continue;
           plans = mcPlans(strat, day, f1, fb, mcIndicators(fb));
         } else plans = dayPlans(strat, ctx);
+        if (exitsV.length) {
+          for (const { plan, exit } of plans) for (const v of exitsV) {
+            const test = `pop_${strat}_${v}`;
+            if (v === "LVL" && plan.target == null) continue;
+            const ex = v === "LVL" ? exitFixed(day, plan, entryMinute(plan)) : exit;
+            const base = { test, date: day.date, side: plan.side, entry_time: hhmm(entryMinute(plan)), exit_day: day.date,
+              extra: { spot_in: plan.spot, target: plan.target, variant: v } as Record<string, unknown> };
+            if (!expiry) { rows.push({ ...base, status: "SKIPPED", reason: "no expired-contract data" }); continue; }
+            const strike = atmStrike(plan.spot), key = await up.key(expiry, strike, plan.side);
+            if (!key) { rows.push({ ...base, status: "SKIPPED", reason: `strike ${strike} not listed` }); continue; }
+            const oc = await up.opt(key, day.date);
+            const inMin = hhmm(entryMinute(plan)), ein = openAt(oc, day.date, inMin);
+            if (ein == null) { rows.push({ ...base, status: "SKIPPED", reason: "no option price" }); continue; }
+            const entry = ein + SLIP, sl = v === "S20T50" || v === "S20" || v === "LVL" ? entry - 20 : null, tg = v === "S20T50" || v === "T50" ? entry + 50 : null;
+            let outMin = hhmm(exitMinute(ex)), status: string = ex.reason, px: number | null = null;
+            for (const k of oc) {
+              const m = candleSlot(k.t);
+              if (k.t.slice(0, 10) !== day.date || m <= inMin || m >= outMin) continue;
+              if (sl != null && k.l <= sl) { px = Math.min(k.o, sl) - SLIP; outMin = m; status = "STOP"; break; }
+              if (tg != null && k.h >= tg) { px = Math.max(k.o, tg); outMin = m; status = "TARGET"; break; }
+            }
+            if (px == null) { const eo = openAt(oc, day.date, outMin); if (eo == null) { rows.push({ ...base, status: "SKIPPED", reason: "no option price" }); continue; } px = eo - SLIP; }
+            const exitPx = Math.max(px, 0), pnl = Math.round((exitPx - entry) * LOT - COST);
+            rows.push({ ...base, expiry, status, exit_time: outMin, legs: { buy: { strike, key } }, entry_value: entry, exit_value: exitPx, pnl_rs: pnl });
+          }
+          continue;
+        }
         for (const cap of caps) for (const itm of itms) {
           let dayPnl = 0, stopped = false;
           for (const { plan, exit } of plans) {
