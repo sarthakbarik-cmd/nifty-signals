@@ -27,3 +27,12 @@ Deno.test("strike with a premium nearest 1%", async () => {
   const p = (s: number) => Promise.resolve(s === 24900 ? null : 120 + (25000 - s) * 0.6);
   assertEquals([await strikeNear(25000, "CE", 250, p), await strikeNear(25000, "CE", 100, p), await strikeNear(25000, "CE", 121, p)], [24800, 25050, 25000]);
 });
+Deno.test("paper: first trade only, 1% strike priced before entry, 1 pt slippage each way, no rupee stop", async () => {
+  const { ddResult } = await import("../functions/_shared/ddlive.ts"), { net } = await import("../functions/_shared/twosl.ts");
+  const t = { side: "CE" as const, b_time: "10:00", entry_time: "10:05", exit_time: "15:15", status: "TIME" as const, entry: 25010, exit: 25100, pts: 90, line: 24930, dist: 80 };
+  const oc = (base: number) => Array.from({ length: 375 }, (_, i) => { const p = i > 100 && i < 200 ? base - 100 : base + (i >= 50 ? 10 : 0); return k(555 + i, p, p, p, p); }); // −₹6,500 in between
+  const load = (s: number) => Promise.resolve({ key: `K${s}`, candles: s > 25000 ? [] : oc(120 + (25000 - s) * 0.6) });
+  const r = await ddResult(D, t, "2026-12-29", load);
+  assertEquals([r.status, r.strike, r.option_key, r.entry_premium, r.exit_premium, r.pnl_rs, r.nifty_sl], ["TIME", 24800, "K24800", 251, 249, Math.round(net(251, 249)), 24930]);
+  assertEquals((await ddResult(D, t, "2026-12-29", () => Promise.resolve({ key: "", candles: [] }))).status, "NO_PRICE");
+});

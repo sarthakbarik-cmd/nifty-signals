@@ -1,6 +1,6 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import { brkResult, brkSignal } from "../functions/_shared/brklive.ts";
-import { breakoutLine, paperSection } from "../functions/_shared/report.ts";
+import { paperSection, setupLine } from "../functions/_shared/report.ts";
 const D = "2026-12-28", hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const k = (day: string, m: number, o: number, h: number, l: number, c: number) => ({ t: `${day}T${hm(m)}:00+05:30`, o, h, l, c });
 // eight rising days, then a quiet morning and a strong candle at 11:00 that closes above the range
@@ -23,9 +23,11 @@ Deno.test("live range breakout: option cap closes the trade while Nifty's stop i
   assertEquals(brkResult(D, g, [], one, "2026-12-29", "K").status, "NO_PRICE");
 });
 Deno.test("summary line beside Trend Rider", () => {
+  const line = (today: any, month: any[], name = "Range breakout") => setupLine({ name, today, month });
   const t = { date: D, status: "CAP", side: "CE", entry_time: "11:15", exit_time: "11:40", pnl_rs: -2408 }, w = { ...t, status: "TARGET", pnl_rs: 3133 };
-  assertEquals(breakoutLine(t, [w, t, { date: D, status: "NO_TRADE", pnl_rs: null }]), "Range breakout: today CE 11:15→11:40 −₹2,408 (₹2,000 option stop) · month +₹725 (2 trades, 50% won)");
-  assertEquals(breakoutLine({ date: D, status: "NO_TRADE", pnl_rs: null }, []), "Range breakout: today no setup · month +₹0 (0 trades)");
-  assertEquals(breakoutLine(null, []).includes("not worked out"), true);
-  assertEquals(paperSection([], [], [], [], null, { today: t, month: [t] }).split("\n")[2].startsWith("Range breakout: today CE"), true);
+  assertEquals(line(t, [w, t, { date: D, status: "NO_TRADE", pnl_rs: null }]), "Range breakout: today CE 11:15→11:40 −₹2,408 (₹2,000 option stop) · month +₹725 (2 trades, 50% won)");
+  assertEquals(line({ date: D, status: "NO_TRADE", pnl_rs: null }, []), "Range breakout: today no setup · month +₹0 (0 trades)");
+  assertEquals(line(null, []).includes("not worked out"), true);
+  assertEquals(paperSection([], [], [], [], null, [{ name: "Range breakout", today: t, month: [t] }, { name: "DD Nifty", today: null, month: [] }]).split("\n").slice(2, 4).map((x) => x.split(":")[0]), ["Range breakout", "DD Nifty"]);
+  assertEquals(line({ ...w, status: "FLIP" }, [w], "DD Nifty"), "DD Nifty: today CE 11:15→11:40 +₹3,133 (Supertrend exit) · month +₹3,133 (1 trade, 100% won)");
 });

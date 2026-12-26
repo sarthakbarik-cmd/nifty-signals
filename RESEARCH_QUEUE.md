@@ -295,3 +295,8 @@ Same trades as BF_TR (154), cross-check on AF_TR (143); entries unchanged, 1 lot
 - Worst run Nov 2024 → 17 Mar 2025. Signals before 10:00 made +104,462 of the total; from 12:00 on −8,880 (seen after the fact, not a rule).
 - Same days as the range breakout: 111 of its 154 trade days; daily P&L correlation 0.35 (Trend Rider 0.18).
 - Trend days: 15 Sep PE +617 · 13 Oct CE +5,745 · 20 Nov CE +3,195 · 23 Nov PE +2,495, all held to 15:15.
+
+## Paper: DD Nifty beside Trend Rider and the range breakout (owner approved 26 Dec 2026)
+- From the first trading day after 26 Dec 2026, with the original rules: S4, strike nearest 1% of Nifty, out only on a Supertrend turn or at 15:15, **no ₹2,000 option stop** (owner). First trade of the day, 1 lot.
+- Code: `_shared/ddlive.ts`, `paper` action `dd` (15:37, retry 15:45), table `paper_dd`. No orders, no messages: one line in the 16:00 summary and a card in Reports → Trend.
+- Review after 40 trades (about 12 a month). The rules don't change before that.

@@ -85,7 +85,7 @@ function rpTab(name) {
   document.querySelectorAll("#rp-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.rp === name));
   $("rp-sd").classList.toggle("hidden", name !== "sd"); $("rp-tr").classList.toggle("hidden", name !== "tr"); $("rp-rc").classList.toggle("hidden", name !== "rc"); $("rp-sh").classList.toggle("hidden", name !== "sh"); $("rp-co").classList.toggle("hidden", name !== "co");
   if (name === "co") loadCoach();
-  if (name === "tr") { loadResults(); loadSignals(); loadBreakout(); }
+  if (name === "tr") { loadResults(); loadSignals(); loadSetups(); }
   if (name === "rc") loadResearch();
   if (name === "sh") loadShadow();
 }
@@ -814,27 +814,28 @@ async function loadResults() {
     kp.innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }
 }
-$("btn-res-refresh").onclick = () => { loadResults(); loadBreakout(); };
+$("btn-res-refresh").onclick = () => { loadResults(); loadSetups(); };
 
-/** Range breakout on paper (rules: supabase/functions/_shared/brklive.ts), compared with Trend Rider over the same days. */
-const BK_REVIEW = 20;
-const BK_TXT = { TARGET: "target", SL: "SL", TRAIL: "trailing SL", CAP: "₹2,000 stop", EMERGENCY: "₹3,000 stop", TIME: "15:15 exit" };
-async function loadBreakout() {
+/** Paper setups beside Trend Rider (rules: brklive.ts, ddlive.ts in supabase/functions/_shared), compared with it over the same days. */
+const SETUPS = [{ id: "bk", table: "paper_breakout", name: "Range breakout", review: 20 }, { id: "dd", table: "paper_dd", name: "DD Nifty", review: 40 }];
+const BK_TXT = { TARGET: "target", SL: "SL", TRAIL: "trailing SL", CAP: "₹2,000 stop", EMERGENCY: "₹3,000 stop", TIME: "15:15 exit", FLIP: "Supertrend exit" };
+const loadSetups = () => SETUPS.forEach(loadSetup);
+async function loadSetup({ id, table, name, review }) {
   try {
-    const days = await rows(sb.from("paper_breakout").select("*").order("date", { ascending: true }));
+    const days = await rows(sb.from(table).select("*").order("date", { ascending: true }));
     const kpi = (label, value, cls = "") => `<div class="kpi"><span>${label}</span><b class="${cls}">${value}</b></div>`;
     if (!days.length) {
-      $("bk-kpis").innerHTML = kpi("Trades", `0 of ${BK_REVIEW}`); $("bk-vs").textContent = "";
-      $("bk-trades").innerHTML = `<p class="hint">Starts on the next trading day.</p>`; return;
+      $(`${id}-kpis`).innerHTML = kpi("Trades", `0 of ${review}`); $(`${id}-vs`).textContent = "";
+      $(`${id}-trades`).innerHTML = `<p class="hint">Starts on the next trading day.</p>`; return;
     }
     const tr = days.filter((d) => d.pnl_rs != null), sum = (l) => l.reduce((a, t) => a + Number(t.pnl_rs), 0), won = (l) => l.filter((t) => Number(t.pnl_rs) > 0).length;
     const pc = (l) => (l.length ? `${Math.round((won(l) / l.length) * 100)}% won` : "no trades"), n = (l) => `${l.length} trade${l.length === 1 ? "" : "s"}`;
-    $("bk-kpis").innerHTML = [kpi("Paper since", esc(fmtDay(days[0].date))), kpi("Trades", `${tr.length} of ${BK_REVIEW}`), kpi("Winners", tr.length ? `${won(tr)} (${Math.round((won(tr) / tr.length) * 100)}%)` : "–"),
+    $(`${id}-kpis`).innerHTML = [kpi("Paper since", esc(fmtDay(days[0].date))), kpi("Trades", `${tr.length} of ${review}`), kpi("Winners", tr.length ? `${won(tr)} (${Math.round((won(tr) / tr.length) * 100)}%)` : "–"),
       kpi("Total P&L", tr.length ? rupee(sum(tr)) : "–", sum(tr) >= 0 ? "up" : "down"), kpi("Worst trade", tr.length ? rupee(Math.min(...tr.map((t) => Number(t.pnl_rs)))) : "–")].join("");
     const rider = await rows(sb.from("signals").select("date,pnl_rs").in("status", CLOSED).gte("date", days[0].date).lte("date", days[days.length - 1].date));
-    $("bk-vs").innerHTML = `<b>Same ${days.length} day${days.length === 1 ? "" : "s"}:</b> Range breakout ${rupee(sum(tr))} (${n(tr)}, ${pc(tr)}) · Trend Rider ${rupee(sum(rider))} (${n(rider)}, ${pc(rider)})`;
+    $(`${id}-vs`).innerHTML = `<b>Same ${days.length} day${days.length === 1 ? "" : "s"}:</b> ${name} ${rupee(sum(tr))} (${n(tr)}, ${pc(tr)}) · Trend Rider ${rupee(sum(rider))} (${n(rider)}, ${pc(rider)})`;
     let run = 0; for (const t of tr) t._run = run += Number(t.pnl_rs);
-    $("bk-trades").innerHTML = tr.length ? `<div class="table-wrap"><table class="signals">
+    $(`${id}-trades`).innerHTML = tr.length ? `<div class="table-wrap"><table class="signals">
       <tr><th>Date · time</th><th>Trade</th><th>Result</th><th>Premium</th><th>P&L</th><th>Running</th></tr>
       ${tr.slice().reverse().map((t) => `<tr>
         <td>${esc(fmtDay(t.date))}<br><span class="hint">${esc(t.entry_time)} → ${esc(t.exit_time)}</span></td>
@@ -844,7 +845,7 @@ async function loadBreakout() {
         <td class="${Number(t.pnl_rs) >= 0 ? "up" : "down"}"><b>${rupee(Number(t.pnl_rs))}</b></td>
         <td>${rupee(t._run)}</td></tr>`).join("")}
     </table></div>` : `<p class="hint">No paper trades yet.</p>`;
-  } catch (e) { $("bk-kpis").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+  } catch (e) { $(`${id}-kpis`).innerHTML = `<p class="error">${esc(e.message)}</p>`; }
 }
 
 // ---------- practice (paper) trading + real-account watcher. Paper only: no real orders anywhere.

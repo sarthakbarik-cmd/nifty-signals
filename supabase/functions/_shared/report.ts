@@ -78,16 +78,18 @@ export function realSection(day: RealDay | null, trades: RealTrade[], month: Mon
   return { text: lines.join("\n"), insights };
 }
 
-const BRK_TXT: Record<string, string> = { TARGET: "target", SL: "SL", TRAIL: "trailing SL", CAP: "₹2,000 option stop", EMERGENCY: "₹3,000 emergency stop", TIME: "15:15 exit" };
-/** Range breakout on paper beside Trend Rider (owner 26 Dec 2026). null `today` = the day wasn't worked out. */
-export function breakoutLine(today: BreakoutDay | null, month: BreakoutDay[]): string {
+const BRK_TXT: Record<string, string> = { TARGET: "target", SL: "SL", TRAIL: "trailing SL", CAP: "₹2,000 option stop", EMERGENCY: "₹3,000 emergency stop", TIME: "15:15 exit", FLIP: "Supertrend exit" };
+/** A paper setup beside Trend Rider (range breakout, DD Nifty; owner 26 Dec 2026). */
+export interface PaperSetup { name: string; today: BreakoutDay | null; month: BreakoutDay[] }
+/** Its summary line. null `today` = the day wasn't worked out. */
+export function setupLine({ name, today, month }: PaperSetup): string {
   const m = month.filter((x) => x.pnl_rs != null), win = m.filter((x) => (x.pnl_rs ?? 0) > 0).length;
   const t = !today ? "not worked out" : today.pnl_rs != null ? `${today.side} ${today.entry_time}→${today.exit_time} ${rs(today.pnl_rs)} (${BRK_TXT[today.status] ?? today.status})`
     : today.status === "NO_PRICE" ? `${today.side} ${today.entry_time}, no option prices` : "no setup";
-  return `Range breakout: today ${t} · month ${rs(m.reduce((a, x) => a + (x.pnl_rs ?? 0), 0))} (${plural(m.length, "trade")}${m.length ? `, ${Math.round((win / m.length) * 100)}% won` : ""})`;
+  return `${name}: today ${t} · month ${rs(m.reduce((a, x) => a + (x.pnl_rs ?? 0), 0))} (${plural(m.length, "trade")}${m.length ? `, ${Math.round((win / m.length) * 100)}% won` : ""})`;
 }
 
-export function paperSection(trToday: PaperSignal[], trMonth: PaperSignal[], sigToday: SigRow[] = [], sigMonth: SigRow[] = [], sigNote: SigNote | null = null, brk?: { today: BreakoutDay | null; month: BreakoutDay[] }): string {
+export function paperSection(trToday: PaperSignal[], trMonth: PaperSignal[], sigToday: SigRow[] = [], sigMonth: SigRow[] = [], sigNote: SigNote | null = null, setups: PaperSetup[] = []): string {
   const closed = (r: PaperSignal[]) => r.filter((s) => ["TARGET", "SL", "TIME_EXIT"].includes(s.status) && s.pnl_rs != null);
   const today = closed(trToday), month = closed(trMonth);
   const sum = (r: PaperSignal[]) => r.reduce((a, s) => a + (s.pnl_rs ?? 0), 0);
@@ -95,7 +97,7 @@ export function paperSection(trToday: PaperSignal[], trMonth: PaperSignal[], sig
   const todayTxt = today.length ? `${today.length} trade${today.length === 1 ? "" : "s"} ${rs(sum(today))} (${today.map((s) => s.status).join(", ")})`
     : trToday.length ? `${trToday.length} setup${trToday.length === 1 ? "" : "s"}, no trade closed` : "no setup";
   return ["2️⃣ SIGNALS (paper)", `Trend Rider: today ${todayTxt} · month ${rs(sum(month))} (${plural(month.length, "trade")}${month.length ? `, ${win}% won` : ""})`,
-    ...(brk ? [breakoutLine(brk.today, brk.month)] : []),
+    ...setups.map(setupLine),
     signalLine(sigToday, sigMonth, sigNote)].join("\n");
 }
 
@@ -117,11 +119,11 @@ export function practiceSection(rows: PracticeRow[], balance: number | null): { 
 }
 
 export function dayReport(date: string, real: { day: RealDay | null; trades: RealTrade[]; month: MonthInfo | null },
-  paper: { today: PaperSignal[]; month: PaperSignal[]; sigToday?: SigRow[]; sigMonth?: SigRow[]; sigNote?: SigNote | null; brk?: { today: BreakoutDay | null; month: BreakoutDay[] } }, practice: { rows: PracticeRow[]; balance: number | null }): string {
+  paper: { today: PaperSignal[]; month: PaperSignal[]; sigToday?: SigRow[]; sigMonth?: SigRow[]; sigNote?: SigNote | null; setups?: PaperSetup[] }, practice: { rows: PracticeRow[]; balance: number | null }): string {
   const d = new Date(date + "T00:00:00Z").toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" });
   const r = realSection(real.day, real.trades, real.month), p = practiceSection(practice.rows, practice.balance);
   const insights = [...r.insights, ...p.insights];
-  return [`📊 DAY REPORT · ${d}`, r.text, paperSection(paper.today, paper.month, paper.sigToday, paper.sigMonth, paper.sigNote, paper.brk), p.text,
+  return [`📊 DAY REPORT · ${d}`, r.text, paperSection(paper.today, paper.month, paper.sigToday, paper.sigMonth, paper.sigNote, paper.setups), p.text,
     insights.length ? `💡 ${insights.join("\n💡 ")}` : "✅ No warning signs today.", "(P&L before charges)"].join("\n\n");
 }
 
@@ -133,7 +135,7 @@ export interface MonthTrade { date: string; seq: number; entry_at: string; pnl: 
 const hourOf = (s: string) => hm(s).slice(0, 2);
 
 export function monthReport(month: string, days: MonthDay[], trades: MonthTrade[], practice: PracticeRow[], paper: PaperSignal[],
-  cfg: { target: number; floor: number | null; lock: string | null; capital: number }, sig: SigRow[] = [], brk: BreakoutDay[] = []): string {
+  cfg: { target: number; floor: number | null; lock: string | null; capital: number }, sig: SigRow[] = [], setups: { name: string; rows: BreakoutDay[] }[] = []): string {
   const name = new Date(month + "-01T00:00:00Z").toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
   const lines = [`🗓️ MONTH REPORT · ${name}`];
   const total = days.reduce((a, d) => a + d.pnl, 0), traded = days.filter((d) => (d.trades ?? 1) > 0 || d.pnl !== 0);
@@ -175,11 +177,10 @@ export function monthReport(month: string, days: MonthDay[], trades: MonthTrade[
   const pc = paper.filter((s) => ["TARGET", "SL", "TIME_EXIT"].includes(s.status) && s.pnl_rs != null);
   const pSum = pc.reduce((a, s) => a + (s.pnl_rs ?? 0), 0);
   const sd = sig.filter((x) => ["HIT", "MISS", "TIME"].includes(x.status)), sdHit = sd.filter((x) => x.status === "HIT").length;
-  const bd = brk.filter((x) => x.pnl_rs != null);
   const byKind = new Map<string, { n: number; hit: number }>();
   for (const x of sd) { const k = byKind.get(x.kind) ?? { n: 0, hit: 0 }; k.n++; if (x.status === "HIT") k.hit++; byKind.set(x.kind, k); }
   lines.push("", "2️⃣ SIGNALS (paper)", `Trend Rider ${rs(pSum)} · ${plural(pc.length, "trade")}${pc.length ? ` · ${Math.round((pc.filter((s) => (s.pnl_rs ?? 0) > 0).length / pc.length) * 100)}% won` : ""}`,
-    ...(bd.length ? [`Range breakout ${rs(bd.reduce((a, x) => a + (x.pnl_rs ?? 0), 0))} · ${plural(bd.length, "trade")} · ${Math.round((bd.filter((x) => (x.pnl_rs ?? 0) > 0).length / bd.length) * 100)}% won`] : []),
+    ...setups.flatMap(({ name, rows }) => { const bd = rows.filter((x) => x.pnl_rs != null); return bd.length ? [`${name} ${rs(bd.reduce((a, x) => a + (x.pnl_rs ?? 0), 0))} · ${plural(bd.length, "trade")} · ${Math.round((bd.filter((x) => (x.pnl_rs ?? 0) > 0).length / bd.length) * 100)}% won`] : []; }),
     `Signal Desk ${plural(sd.length, "alert")}${sd.length ? ` · ${Math.round((sdHit / sd.length) * 100)}% hit · ${Math.round(sd.reduce((a, x) => a + (x.pts ?? 0), 0))} pts · option ${rs(sd.reduce((a, x) => a + (x.opt_pnl ?? 0), 0))}` : ""}`
       + (byKind.size ? `\n  ${[...byKind].map(([k, v]) => `${k} ${v.hit}/${v.n}`).join(" · ")}` : ""));
   const pr = practice.filter((r) => r.status !== "OPEN" && r.pnl_rs != null);
