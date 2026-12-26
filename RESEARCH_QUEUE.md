@@ -188,3 +188,13 @@ Pass bar: ≥ 60% wins, total profit, both halves positive, and still positive w
 - **3. Dip in an uptrend** (`popbt` `{"sim":"DIP"}`): Nifty > 200-day average and RSI(2) < 10 → monthly CE 100 pts ITM (≥ 10 days
   left); sell when Nifty > 5-day average or after 5 sessions. C decided 15:20 / traded 15:21 (main) · CS + 25% premium stop ·
   N next session 09:20. Holds overnight. Nifty-only check on daily candles from 2006.
+
+**Results (26 Dec 2026): none of the three passes.** 1 lot unless noted, costs included.
+- **1. Trend Rider 60: fail.** Jan–Nov 2025: +₹9,023, 44 trades, 52% wins, H1 −1,449 / H2 +10,472, −₹481 without the 2 best, avg win
+  1,807 / loss 1,549, worst −₹4,158, worst run −₹13,247. Dec 2025 – 24 Dec 2026: +₹23,360, 39 trades, 59%. Both: +₹32,383, 83 trades,
+  55%. Versions, 2025 / 2026: C60I (1 ITM) +10,740 / +25,838 · C60T (09:20 trend) −1,482 / +21,023 · C60S (2 lots) +1,595 / +24,492
+  (worst run −₹29,911). Nifty points: 2022 (Mar–Dec) −132 (45%), 2023 −203 (37%), 2024 +369 (45%), 2025 +488 (51%), 2026 +1,014 (68%).
+- **2. Late-day momentum: fail.** 2 ITM: 2025 +₹6,462 (48%), 2026 −₹25,462 (41%); ATM +2,622 / −25,930. Nifty points: 2022 (Apr–Dec)
+  −205, 2023 −148, 2024 −650, 2025 +697, 2026 +316.
+- **3. Dip in an uptrend: fail.** Nifty alone 2006–2026: 191 trades, 65% wins, avg +0.25% (win +1.42%, loss −1.98%). Monthly ITM CE:
+  Oct–Dec 2024 −₹70,105 (5 trades), 2025 +₹28,745 (11, 64%), 2026 +₹991 (3) = −₹40,369; CS (25% stop) −₹6,169; N −₹44,048.
