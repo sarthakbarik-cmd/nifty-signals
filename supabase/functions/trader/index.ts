@@ -530,7 +530,7 @@ async function buildReport(date: string): Promise<string> {
   const settings = (await cfg<Record<string, any>>("settings")) ?? {};
   const paperFrom = [m0, String(settings.paper_start ?? m0)].sort().pop()!;
   const { data: trMonth } = await db.from("signals").select("status,pnl_rs,side,date").gte("date", paperFrom).lte("date", date);
-  const { data: sigRows } = await db.from("signal_alerts").select("date,kind,dir,time,status,pts,opt_pnl,sent,practice_only").neq("setup", "CANDLE").gte("date", m0).lte("date", date).order("time");
+  const { data: sigRows } = await db.from("signal_alerts").select("date,kind,dir,time,status,pts,opt_pnl,sent,practice_only").gte("date", m0).lte("date", date).order("time");
   const { data: brkRows } = await db.from("paper_breakout").select("date,status,reason,side,entry_time,exit_time,pnl_rs").gte("date", m0).lte("date", date).order("date");
   const brk = ((brkRows ?? []) as any[]).map((x) => ({ ...x, pnl_rs: x.pnl_rs == null ? null : Number(x.pnl_rs) }));
   const ms = monthStats(((monthRows ?? []) as { pnl: number }[]).map((r) => Number(r.pnl)));
@@ -563,7 +563,7 @@ async function sendMonthReport(month: string): Promise<string> {
     db.from("real_trades").select("date,seq,entry_at,pnl,status").gte("date", from).lt("date", next),
     db.from("practice_trades").select("status,pnl_rs,entry_at,exit_at").gte("date", from).lt("date", next),
     db.from("signals").select("status,pnl_rs").gte("date", paperFrom).lt("date", next),
-    db.from("signal_alerts").select("kind,dir,time,status,pts,opt_pnl").neq("setup", "CANDLE").gte("date", from).lt("date", next),
+    db.from("signal_alerts").select("kind,dir,time,status,pts,opt_pnl").gte("date", from).lt("date", next),
     db.from("paper_breakout").select("date,status,pnl_rs").gte("date", from).lt("date", next),
   ]);
   const ms = monthStats(((days ?? []) as { pnl: number }[]).map((r) => Number(r.pnl)));

@@ -260,7 +260,7 @@ async function yourDay(store: SupabaseStore, date: string): Promise<string[]> {
     store.db.from("real_days").select("pnl").eq("date", date).maybeSingle(),
     store.db.from("real_trades").select("id").eq("date", date),
     store.db.from("practice_trades").select("pnl_rs,status").eq("date", date),
-    store.db.from("signal_alerts").select("status,pts,sent").eq("date", date).eq("sent", true).neq("setup", "CANDLE"),
+    store.db.from("signal_alerts").select("status,pts,sent").eq("date", date).eq("sent", true),
     store.db.from("research_calls").select("status,sim,posted_at").gte("posted_at", `${date}T00:00:00+05:30`).lt("posted_at", `${addDays(date, 1)}T00:00:00+05:30`),
   ]);
   const out: string[] = [];

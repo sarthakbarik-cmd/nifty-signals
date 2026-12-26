@@ -260,4 +260,4 @@ Same trades as BF_TR (154), cross-check on AF_TR (143); entries unchanged, 1 lot
 - From the first trading day after 26 Dec 2026. Rules: range breakout + EMA/Supertrend filter, trail from +1R, ₹2,000 cap on the option's 1-min close, ₹3,000 emergency. 1 lot, one trade a day. Code: `_shared/brklive.ts`, `paper` action `breakout`, table `paper_breakout`.
 - Worked out at 15:36 from the day's 1-min candles (retry 15:44). No orders, no messages of its own: one line in the 16:00 summary and a card in Reports → Trend, compared with Trend Rider over the same days.
 - Review after 20 trades. The rules don't change before that.
-- Candlestick pattern alerts and tracking (Signal Desk "candle at a key level") removed the same day; PDH/PDL breakout alerts stay. Old rows are kept in `signal_alerts` but hidden.
+- Candlestick pattern alerts and tracking (Signal Desk "candle at a key level") were removed and restored the same day on the owner's request: they stay on, beside the PDH/PDL breakout alerts.
