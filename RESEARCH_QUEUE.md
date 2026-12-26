@@ -174,3 +174,4 @@ Rules fixed before testing (`_shared/ic.ts`, `popbt` body `{"sim":"IC","month":"
 - **NET stop (loss = credit):** −₹83,617 (2025 −14,545 / 2026 −69,072), worst −₹20,844 → fail.
 - Avg max profit ₹15,994 / max loss ₹28,268 per lot → margin ≈ ₹40–60k. LEG ≈ +₹2,300 a year on that margin ≈ 4–5% a
   year: below a fixed deposit, with month-to-month swings of −₹10k to +₹15k. Verdict: no edge worth the risk; not adopted.
+- Owner 26 Dec 2026: iron condor dropped; back to options buying only.
