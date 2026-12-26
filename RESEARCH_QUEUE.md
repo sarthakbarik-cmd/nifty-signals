@@ -274,3 +274,24 @@ Same trades as BF_TR (154), cross-check on AF_TR (143); entries unchanged, 1 lot
   Nifty points only for 2022 – Sep 2024 (about 8 pts a trade needed to cover option costs).
 - **Pass bar:** profit in 2025 and in 2026, and still positive without the 2 best trades. Compared with Trend Rider 60 and the range breakout with cap.
 - **Trend-day check:** what S4 did on 15 Sep, 13 Oct, 20 Nov and 23 Nov 2026.
+
+**Results (26 Dec 2026): S4 with the 1% strike and Supertrend exit is the first setup to pass the bar, but 2025 is thin and the drawdown is large.** 1 lot, costs included, Oct 2024 – 24 Dec 2026:
+| Version | Trades | Wins | Total ₹ | Oct–Dec 2024 | 2025 | 2026 | Without best 2 | Worst trade | Worst run | Green months |
+|---|---|---|---|---|---|---|---|---|---|---|
+| S2 (ST + RSI), ATM | 579 | 37% | −71,318 | +22,566 | −83,274 | −10,610 | −113,524 | −9,111 | −149,747 | 6/27 |
+| S3 (+ R1/S1), ATM | 391 | 42% | +28,456 | +19,449 | −36,168 | +45,175 | −9,519 | −9,111 | −65,145 | 10/27 |
+| S4 (+ Bollinger), ATM | 344 | 42% | +64,714 | +24,410 | −16,027 | +56,331 | +26,739 | −9,111 | −39,867 | 12/27 |
+| **S4, 1% strike, every signal** | 344 | 45% | **+122,941** | +38,843 | +6,777 | +77,321 | +80,554 | −9,027 | −36,931 | 15/27 |
+| **S4, 1% strike, first of the day** | 324 | 45% | **+112,993** | +38,183 | +2,564 | +72,246 | +70,606 | −9,027 | −37,426 | 13/27 |
+| S4, 1% strike, ₹2,000 cap, first | 324 | 36% | +33,709 | −14,075 | +11,031 | +36,753 | −8,678 | −5,132 | −33,670 | 12/27 |
+| S4, ATM, ₹2,000 cap, first | 324 | 35% | −20,432 | −16,220 | −15,180 | +10,968 | −58,407 | −8,354 | −39,305 | 12/27 |
+| Trend Rider 60 | 91 | 55% | +41,281 | +8,898 | +8,573 | +23,810 | +30,479 | −4,158 | −14,968 | 18/27 |
+| Range breakout, cap + emergency | 154 | 41% | +35,573 | −11,165 | +9,867 | +36,871 | +18,395 | −2,456 | −16,730 | 15/27 |
+- Nifty points a trade, S4 every signal: 2022 +11.2 · 2023 +12.1 · 2024 +24.4 · 2025 +8.8 · 2026 +24.7 (S1 3.0 / 2.9 / 7.4 / 2.0 / 10.8). S1 wasn't priced with options.
+- Every filter added points a trade in every year. The live-priced trades match a separate local run (348 trades, 6,699.4 points). 4 trades have no option prices
+  (26 Dec 2024 and 27 Mar 2025 expiries missing at Upstox).
+- **Fragile to fills:** with 2 points of slippage a side instead of 1, 2025 turns to −12,853 (2026 +57,041).
+- **The ₹2,000 option cap breaks it:** it closed 168 of 344 trades and cut the total by about ₹88,000. The initial Supertrend distance is 85 Nifty points at the median, and 36% of trades lose more than ₹2,000.
+- Worst run Nov 2024 → 17 Mar 2025. Signals before 10:00 made +104,462 of the total; from 12:00 on −8,880 (seen after the fact, not a rule).
+- Same days as the range breakout: 111 of its 154 trade days; daily P&L correlation 0.35 (Trend Rider 0.18).
+- Trend days: 15 Sep PE +617 · 13 Oct CE +5,745 · 20 Nov CE +3,195 · 23 Nov PE +2,495, all held to 15:15.
