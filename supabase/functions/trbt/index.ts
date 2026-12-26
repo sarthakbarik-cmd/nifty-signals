@@ -13,8 +13,8 @@ import { candleDate, candleSlot } from "../_shared/time.ts";
 import { dayLevels, openingRange, planV2, simulateHold, simulateV2, V2_DEFAULTS, type V2Opts } from "../_shared/trv2.ts";
 import { simulateSplit } from "../_shared/ideas.ts";
 import { brkDay } from "../_shared/brk.ts";
+import { brkInd } from "../_shared/brklive.ts";
 import { TWO_VARIANTS, twoSl } from "../_shared/twosl.ts";
-import { supertrend } from "../_shared/popbt.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -159,8 +159,7 @@ Deno.serve(async (req) => {
     const days = [...byDay.keys()].filter((d) => d >= from && d <= to).sort();
     // Owner's red-green break / range breakout (26 Dec 2026, rules in _shared/brk.ts and RESEARCH_QUEUE.md)
     if (body.set === "brk") {
-      const b15 = c15.filter((c) => { const t = candleSlot(c.t); return t >= "09:15" && t < "15:30"; }), cl = b15.map((c) => c.c);
-      const ind = { e20: ema(cl, 20), e50: ema(cl, 50), atr: atrSeries(b15), dir: supertrend(b15 as any, 10, 3) } as any;
+      const { b15, ind } = brkInd(c15);
       for (const day of days) {
         const prev = dd.filter((d) => d < day).pop(); if (!prev) continue;
         const lv = computeLevels(dailies[prev], s.no_trade_band) as any, oneMin = byDay.get(day)!;

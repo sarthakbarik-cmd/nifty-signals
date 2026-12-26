@@ -1,23 +1,6 @@
-import { biasOf, capPerDay, inNoTrade, patternsAt, scanSignals, type Signal, trackIndex } from "../functions/_shared/signals.ts";
+import { biasOf, capPerDay, inNoTrade, scanSignals, type Signal, trackIndex } from "../functions/_shared/signals.ts";
 import { computeLevels } from "../functions/_shared/levels.ts";
 import { eq, ok } from "./helpers.ts";
-
-const B = (o: number, h: number, l: number, c: number) => ({ t: "2026-12-02T10:00:00+05:30", o, h, l, c });
-
-Deno.test("patterns: hammer, shooting star, engulfing, piercing, dark cloud, stars, tweezers", () => {
-  const names = (bars: ReturnType<typeof B>[]) => patternsAt(bars, bars.length - 1).map((p) => p.name);
-  eq(names([B(100, 101, 80, 99)]).includes("Hammer"), false); // upper wick 1 > body/3 → not a hammer
-  eq(names([B(100, 100.2, 80, 99)]).includes("Hammer"), true);
-  eq(names([B(100, 120, 99.8, 101)]).includes("Shooting star"), true);
-  eq(names([B(110, 111, 99, 100), B(99, 115, 98, 112)]).includes("Bullish engulfing"), true);
-  eq(names([B(100, 112, 99, 110), B(111, 112, 96, 98)]).includes("Bearish engulfing"), true);
-  eq(names([B(120, 121, 100, 101), B(98, 115, 97, 112)]).includes("Piercing line"), true);
-  eq(names([B(100, 121, 99, 120), B(123, 124, 105, 108)]).includes("Dark cloud cover"), true);
-  eq(names([B(120, 121, 99, 100), B(100, 103, 97, 101), B(101, 116, 100, 115)]).includes("Morning star"), true);
-  eq(names([B(100, 121, 99, 120), B(120, 123, 117, 119), B(119, 120, 104, 105)]).includes("Evening star"), true);
-  eq(names([B(110, 111, 100, 102), B(102, 112, 101.5, 109)]).includes("Tweezer bottom"), true);
-  eq(names([B(100, 2 + 1.5, 0, 0)]), []); // tiny range: nothing
-});
 
 Deno.test("bias and no-trade zone", () => {
   const lv = computeLevels({ h: 26000, l: 25800, c: 25900 }, 20); // P 25,900, BC 25,900, TC 25,900
@@ -62,13 +45,13 @@ Deno.test("morning bias at 09:20: above CPR up, below down, inside CPR / near PD
   eq([morningBias(day(26050), lv).bias, morningBias(day(25900), lv).bias, morningBias(day(25980), lv).bias, morningBias(day(25960), lv).bias], ["UP", "DOWN", null, null]);
 });
 
-Deno.test("live filter: PDH/PDL + candle only, 10:00–13:45 closes, with the 09:20 bias", async () => {
+Deno.test("live filter: PDH/PDL only, 10:00–13:45 closes, with the 09:20 bias", async () => {
   const { liveFilter, alertText } = await import("../functions/_shared/signals.ts");
   const S = (setup: string, dir: string, time: string) => ({ setup, kind: "PDH breakout", dir, date: "2026-12-02", time, close: 26010, level: "PDH", level_price: 26000, invalid: 25980 }) as Signal;
-  const sigs = [S("PDHL", "LONG", "10:00"), S("ORB", "LONG", "10:15"), S("CANDLE", "LONG", "09:45"), S("CANDLE", "SHORT", "11:00"), S("PDHL", "LONG", "13:45"), S("PDHL", "LONG", "14:00")];
+  const sigs = [S("PDHL", "LONG", "10:00"), S("ORB", "LONG", "10:15"), S("PDHL", "LONG", "09:45"), S("PDHL", "SHORT", "11:00"), S("PDHL", "LONG", "13:45"), S("PDHL", "LONG", "14:00")];
   eq(liveFilter(sigs, "UP").map((s) => `${s.setup} ${s.time}`), ["PDHL 10:00", "PDHL 13:45"]);
   eq(liveFilter(sigs, null), []);
-  eq(liveFilter(sigs, "DOWN").map((s) => `${s.setup} ${s.dir}`), ["CANDLE SHORT"]);
+  eq(liveFilter(sigs, "DOWN").map((s) => `${s.setup} ${s.dir}`), ["PDHL SHORT"]);
   const t = alertText(sigs[0], { strike: 26000, type: "CE", ltp: 98.5, practice: true });
   ok(t.startsWith("🟢 NIFTY ↑ PDH BREAKOUT · 26,000 CE ≈ ₹98.5 · 10:00 · PRACTICE\n"), t);
   ok(t.includes("Close 26,010 above PDH 26,000") && t.includes("Invalid below 25,980 · track +30 / −20 pts") && t.includes("Record: backtest 50% of 72"));
@@ -91,6 +74,6 @@ Deno.test("why no signal: blocked reasons mirror the live filter", async () => {
   eq(blockedWhy(s({ dir: "SHORT" }), "UP"), "against 09:20 bias ↑");
   eq(blockedWhy(s({ time: "09:45" }), "UP"), "outside 10:00–14:00");
   eq(blockedWhy(s({ setup: "ORB" }), "UP"), "ORB not live");
-  const n = dayNote("2026-12-01", [s({}), s({ dir: "SHORT", kind: "Evening star", time: "11:45" }), s({ date: "2026-11-30" })], "UP");
-  eq(n, { date: "2026-12-01", morning: "UP", blocked: [{ time: "11:45", kind: "Evening star", dir: "SHORT", why: "against 09:20 bias ↑" }] });
+  const n = dayNote("2026-12-01", [s({}), s({ dir: "SHORT", kind: "PDL breakdown", time: "11:45" }), s({ date: "2026-11-30" })], "UP");
+  eq(n, { date: "2026-12-01", morning: "UP", blocked: [{ time: "11:45", kind: "PDL breakdown", dir: "SHORT", why: "against 09:20 bias ↑" }] });
 });

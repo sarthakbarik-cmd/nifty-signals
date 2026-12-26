@@ -14,15 +14,15 @@ export const TWO_VARIANTS: { name: string; o: TwoOpts }[] = [
 /** Net rupees for 1 lot bought at `inP` and sold at `outP` (both after slippage), real charges. */
 export const net = (inP: number, outP: number) => (outP - inP) * LOT - legCharges(inP * LOT, "BUY").total - legCharges(outP * LOT, "SELL").total;
 
-export interface TwoExit { status: string; exit: string; pnl: number; stress: number }
-/** `stress` prices a Nifty-stop exit at the option's low of that minute instead of its close. null = trade skipped or no path. */
+export interface TwoExit { status: string; exit: string; pnl: number; stress: number; out: number }
+/** `out` = the option's sell price after slippage. `stress` prices a Nifty-stop exit at the option's low of that minute instead of its close. null = trade skipped or no path. */
 export function twoSl(side: Side, t: { entry: number; sl: number; target: number; R: number; opt: number }, path: PathMin[], o: TwoOpts): TwoExit | null {
   if (o.skip && t.R > TWO.maxR) return null;
   const up = side === "CE", dir = up ? 1 : -1, inP = t.opt + TWO.slip, sell = (x: number) => Math.max(0.05, x - TWO.slip);
   // option price at which the emergency order fills for a net loss of TWO.emg
   let e = inP; while (e > 0.05 && net(inP, sell(e)) > -TWO.emg) e -= 0.05;
   let sl = t.sl, best = t.entry, on = false, trailed = false;
-  const done = (status: string, exit: string, price: number, low = price): TwoExit => ({ status, exit, pnl: Math.round(net(inP, sell(price))), stress: Math.round(net(inP, sell(low))) });
+  const done = (status: string, exit: string, price: number, low = price): TwoExit => ({ status, exit, pnl: Math.round(net(inP, sell(price))), stress: Math.round(net(inP, sell(low))), out: sell(price) });
   for (let i = 0; i < path.length; i++) {
     const [m, nh, nl, , oh, ol, oc] = path[i], live = i > 0, armed = on; // the option is bought at the entry minute's close
     const nifty = up ? nl <= sl : nh >= sl, emg = !!o.emg && live && ol <= e;

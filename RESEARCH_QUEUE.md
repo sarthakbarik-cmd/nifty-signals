@@ -255,3 +255,9 @@ Same trades as BF_TR (154), cross-check on AF_TR (143); entries unchanged, 1 lot
   losses, 4 worse (2 of them would have become winners). The emergency order never fired on BF, once on AF (the 26 May 2026 spike, ₹846 worse).
 - **COST** and **SKIP** rejected. The 42 BF trades with stops above 50 points made +36,897, more than the whole profit; the 112 others lost 2,099.
 - Stress (every Nifty-stop exit at the option's low of that minute) halves the profit: exit quality matters.
+
+## Paper: range breakout beside Trend Rider (owner approved 26 Dec 2026)
+- From the first trading day after 26 Dec 2026. Rules: range breakout + EMA/Supertrend filter, trail from +1R, ₹2,000 cap on the option's 1-min close, ₹3,000 emergency. 1 lot, one trade a day. Code: `_shared/brklive.ts`, `paper` action `breakout`, table `paper_breakout`.
+- Worked out at 15:36 from the day's 1-min candles (retry 15:44). No orders, no messages of its own: one line in the 16:00 summary and a card in Reports → Trend, compared with Trend Rider over the same days.
+- Review after 20 trades. The rules don't change before that.
+- Candlestick pattern alerts and tracking (Signal Desk "candle at a key level") removed the same day; PDH/PDL breakout alerts stay. Old rows are kept in `signal_alerts` but hidden.

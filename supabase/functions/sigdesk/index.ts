@@ -1,6 +1,6 @@
 // Edge Function `sigdesk` — Signal Desk live alerts (rules in _shared/signals.ts; owner-approved filters, 1 Dec 2026).
 // Alerts only — never places an order. Auth: scheduler secret.
-//  scan — 1 minute after each 15-min close: Nifty 15-min setups (PDH/PDL breakout, candle at a key level), WITH the 09:20
+//  scan — 1 minute after each 15-min close: Nifty 15-min setups (PDH/PDL breakout; candlestick patterns removed 26 Dec 2026), WITH the 09:20
 //         morning bias, signal candle closing 10:00–13:45, max 5 Telegram alerts a day. Real account locked → "practice only".
 //  eod  — 15:33 IST: save the "why no signal" note (09:20 bias + blocked setups) for the day report, then paper-track today's alerts (index +30 / −20, else 15:15; ATM option 1 lot, ₹60 costs).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -105,7 +105,7 @@ async function monthLocked(date: string) { const m = await cfg<{ month: string }
 async function liveRecord(): Promise<Record<string, string | undefined>> {
   const { data } = await db.from("signal_alerts").select("setup,status").in("status", ["HIT", "MISS", "TIME"]);
   const out: Record<string, string | undefined> = {};
-  for (const setup of ["PDHL", "CANDLE"]) {
+  for (const setup of ["PDHL"]) {
     const r = (data ?? []).filter((x: any) => x.setup === setup);
     if (r.length >= 10) out[setup] = `live ${Math.round((r.filter((x: any) => x.status === "HIT").length / r.length) * 100)}% of ${r.length}`;
   }

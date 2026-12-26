@@ -85,7 +85,7 @@ function rpTab(name) {
   document.querySelectorAll("#rp-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.rp === name));
   $("rp-sd").classList.toggle("hidden", name !== "sd"); $("rp-tr").classList.toggle("hidden", name !== "tr"); $("rp-rc").classList.toggle("hidden", name !== "rc"); $("rp-sh").classList.toggle("hidden", name !== "sh"); $("rp-co").classList.toggle("hidden", name !== "co");
   if (name === "co") loadCoach();
-  if (name === "tr") { loadResults(); loadSignals(); }
+  if (name === "tr") { loadResults(); loadSignals(); loadBreakout(); }
   if (name === "rc") loadResearch();
   if (name === "sh") loadShadow();
 }
@@ -640,7 +640,7 @@ const SDK = { target: 30, stop: 20, exit: "15:15" }; // same as SIG in supabase/
 const SD_DONE = ["HIT", "MISS", "TIME"];
 const SD = { today: [], c1: new Map(), opt: new Map(), date: null, timer: null, paint: false, open: false, all: [] };
 const sdArrow = (d) => (d === "LONG" ? "↑" : "↓");
-const sdLabel = (a) => `${a.setup === "PDHL" ? a.level : `★${a.kind}`}${sdArrow(a.dir)}`;
+const sdLabel = (a) => `${a.level}${sdArrow(a.dir)}`;
 const sdPts = (p) => `${p > 0 ? "+" : p < 0 ? "−" : ""}${Math.round(Math.abs(p ?? 0))} pts`;
 /** Result of an alert: final from the database after 15:33, else worked out live from today's Nifty 1-min candles (same rule as trackIndex). */
 function sdTrack(a) {
@@ -661,7 +661,7 @@ function sdTrack(a) {
 const sdTone = { HIT: "ok", MISS: "err", TIME: "", RUNNING: "warn", OPEN: "" };
 function sdCard(a) {
   const r = sdTrack(a), up = a.dir === "LONG", F = (x) => num(x, 0);
-  const why = a.setup === "PDHL" ? `close ${F(a.close)} ${up ? "above" : "below"} ${esc(a.level)} ${F(a.level_price)}` : `at ${esc(a.level)} ${F(a.level_price)} · close ${F(a.close)}`;
+  const why = `close ${F(a.close)} ${up ? "above" : "below"} ${esc(a.level)} ${F(a.level_price)}`;
   const ltp = SD.opt.get(a.option_key);
   const opt = a.opt_pnl != null ? a.opt_pnl : r.status === "RUNNING" && ltp && a.option_ltp && a.lot_size ? Math.round((ltp - a.option_ltp) * a.lot_size - 60) : null;
   const pos = Math.max(0, Math.min(100, (((r.pts ?? 0) + SDK.stop) / (SDK.target + SDK.stop)) * 100));
@@ -693,7 +693,7 @@ function sdTick(t) {
 }
 async function sdToday() {
   const today = istToday();
-  SD.today = await rows(sb.from("signal_alerts").select("*").eq("date", today).order("time"));
+  SD.today = await rows(sb.from("signal_alerts").select("*").neq("setup", "CANDLE").eq("date", today).order("time"));
   const open = SD.today.filter((a) => !SD_DONE.includes(a.status));
   if (open.length && (SD.date !== today || !SD.c1.size)) {
     try {
@@ -716,7 +716,7 @@ function sdStop(keepOpen = false) { if (SD.timer) clearInterval(SD.timer); SD.ti
 async function sdMonth() {
   try {
     const today = istToday(), m0 = today.slice(0, 8) + "01";
-    const all = await rows(sb.from("signal_alerts").select("*").gte("date", shiftDate(today, -120)).order("date", { ascending: false }).order("time", { ascending: false }).limit(300));
+    const all = await rows(sb.from("signal_alerts").select("*").neq("setup", "CANDLE").gte("date", shiftDate(today, -120)).order("date", { ascending: false }).order("time", { ascending: false }).limit(300));
     SD.all = all;
     const mon = all.filter((a) => a.date >= m0), done = mon.filter((a) => SD_DONE.includes(a.status)), hit = done.filter((a) => a.status === "HIT").length;
     const pts = done.reduce((x, a) => x + (a.pts ?? 0), 0), opt = done.reduce((x, a) => x + (a.opt_pnl ?? 0), 0);
@@ -814,7 +814,38 @@ async function loadResults() {
     kp.innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }
 }
-$("btn-res-refresh").onclick = loadResults;
+$("btn-res-refresh").onclick = () => { loadResults(); loadBreakout(); };
+
+/** Range breakout on paper (rules: supabase/functions/_shared/brklive.ts), compared with Trend Rider over the same days. */
+const BK_REVIEW = 20;
+const BK_TXT = { TARGET: "target", SL: "SL", TRAIL: "trailing SL", CAP: "₹2,000 stop", EMERGENCY: "₹3,000 stop", TIME: "15:15 exit" };
+async function loadBreakout() {
+  try {
+    const days = await rows(sb.from("paper_breakout").select("*").order("date", { ascending: true }));
+    const kpi = (label, value, cls = "") => `<div class="kpi"><span>${label}</span><b class="${cls}">${value}</b></div>`;
+    if (!days.length) {
+      $("bk-kpis").innerHTML = kpi("Trades", `0 of ${BK_REVIEW}`); $("bk-vs").textContent = "";
+      $("bk-trades").innerHTML = `<p class="hint">Starts on the next trading day.</p>`; return;
+    }
+    const tr = days.filter((d) => d.pnl_rs != null), sum = (l) => l.reduce((a, t) => a + Number(t.pnl_rs), 0), won = (l) => l.filter((t) => Number(t.pnl_rs) > 0).length;
+    const pc = (l) => (l.length ? `${Math.round((won(l) / l.length) * 100)}% won` : "no trades"), n = (l) => `${l.length} trade${l.length === 1 ? "" : "s"}`;
+    $("bk-kpis").innerHTML = [kpi("Paper since", esc(fmtDay(days[0].date))), kpi("Trades", `${tr.length} of ${BK_REVIEW}`), kpi("Winners", tr.length ? `${won(tr)} (${Math.round((won(tr) / tr.length) * 100)}%)` : "–"),
+      kpi("Total P&L", tr.length ? rupee(sum(tr)) : "–", sum(tr) >= 0 ? "up" : "down"), kpi("Worst trade", tr.length ? rupee(Math.min(...tr.map((t) => Number(t.pnl_rs)))) : "–")].join("");
+    const rider = await rows(sb.from("signals").select("date,pnl_rs").in("status", CLOSED).gte("date", days[0].date).lte("date", days[days.length - 1].date));
+    $("bk-vs").innerHTML = `<b>Same ${days.length} day${days.length === 1 ? "" : "s"}:</b> Range breakout ${rupee(sum(tr))} (${n(tr)}, ${pc(tr)}) · Trend Rider ${rupee(sum(rider))} (${n(rider)}, ${pc(rider)})`;
+    let run = 0; for (const t of tr) t._run = run += Number(t.pnl_rs);
+    $("bk-trades").innerHTML = tr.length ? `<div class="table-wrap"><table class="signals">
+      <tr><th>Date · time</th><th>Trade</th><th>Result</th><th>Premium</th><th>P&L</th><th>Running</th></tr>
+      ${tr.slice().reverse().map((t) => `<tr>
+        <td>${esc(fmtDay(t.date))}<br><span class="hint">${esc(t.entry_time)} → ${esc(t.exit_time)}</span></td>
+        <td>${num(t.strike, 0)} ${esc(t.side)}<br><span class="hint">1 lot · ${esc(t.expiry ?? "")}</span></td>
+        <td><span class="pill ${t.status === "TARGET" ? "ok" : ["SL", "CAP", "EMERGENCY"].includes(t.status) ? "err" : ""}">${esc(BK_TXT[t.status] ?? t.status)}</span></td>
+        <td>₹${num(t.entry_premium)} → ₹${num(t.exit_premium)}</td>
+        <td class="${Number(t.pnl_rs) >= 0 ? "up" : "down"}"><b>${rupee(Number(t.pnl_rs))}</b></td>
+        <td>${rupee(t._run)}</td></tr>`).join("")}
+    </table></div>` : `<p class="hint">No paper trades yet.</p>`;
+  } catch (e) { $("bk-kpis").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
 
 // ---------- practice (paper) trading + real-account watcher. Paper only: no real orders anywhere.
 async function trader(action, extra = {}) {
@@ -913,7 +944,7 @@ async function practiceOpen() {
       $("p-u").innerHTML = Object.keys(P.unders).map((k) => `<option ${k === P.u ? "selected" : ""}>${k}</option>`).join("");
       await loadExpiries();
     } else if (!P.expiry) await loadExpiries(); // first open was while the market was closed
-    try { P.sig = await rows(sb.from("signal_alerts").select("*").eq("date", istToday()).order("time")); } catch (e) { console.warn(e); }
+    try { P.sig = await rows(sb.from("signal_alerts").select("*").neq("setup", "CANDLE").eq("date", istToday()).order("time")); } catch (e) { console.warn(e); }
     if (P.pendingAlert) await applyAlert();
     await practiceRefresh();
   } catch (e) { $("p-msg").textContent = e.message; }
@@ -987,7 +1018,7 @@ async function pcLoadClosed(replay = null) {
       if (t.exit_at) review.push({ time: t.exit_at, text: t.pnl_rs != null ? rs(t.pnl_rs) : t.status, kind: (t.pnl_rs ?? 0) >= 0 ? "win" : "loss" });
     }
     if (key === NIFTY_KEY) {
-      const al = await rows(sb.from("signal_alerts").select("*").eq("date", day).order("time"));
+      const al = await rows(sb.from("signal_alerts").select("*").neq("setup", "CANDLE").eq("date", day).order("time"));
       for (const a of al) {
         review.push({ time: `${a.date}T${a.time}`, text: sdLabel(a), kind: a.dir === "LONG" ? "buy" : "sell" });
         if (SD_DONE.includes(a.status) && a.exit_time) review.push({ time: `${a.date}T${a.exit_time}`, text: `${a.status} ${sdPts(a.pts)}`, kind: a.status === "HIT" ? "win" : a.status === "MISS" ? "loss" : "exit" });
@@ -1427,7 +1458,7 @@ async function sdWhy() {
   try {
     const n = await config("sigdesk_day");
     if (!n?.date || marketOpen()) { box.classList.add("hidden"); return; }
-    const alerts = (await rows(sb.from("signal_alerts").select("id").eq("date", n.date))).length;
+    const alerts = (await rows(sb.from("signal_alerts").select("id").neq("setup", "CANDLE").eq("date", n.date))).length;
     const bias = n.morning === "UP" ? "↑" : n.morning === "DOWN" ? "↓" : "none";
     const bl = n.blocked ?? [];
     box.innerHTML = `<b>${esc(n.date === istToday() ? "Today" : fmtDay(n.date))}</b> · 09:20 bias ${bias} · ${bl.length
