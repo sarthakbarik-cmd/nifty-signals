@@ -213,3 +213,19 @@ From the owner's marks on 15 Sep, 13 Oct and 23 Nov 2026 (`_shared/brk.ts`, `trb
 - **Pass bar:** profit in 2025 and in 2026, still positive without the 2 best trades, and more than 8 pts a trade on 2022–24. Win rate is reported against
   the 60% rule; the owner decides whether that rule fits a 1:3 target.
 - **Known bias:** the numbers (60% body, 0.8 ATR, 2.5 ATR, first-candle level) were chosen looking at 10 days of Sep–Dec 2026, so that stretch is reported separately.
+
+**Results (26 Dec 2026): no version passes the full bar; BF_TR (range breakout + line filter + cost/trail) is the closest.** 1 lot, costs included, Oct 2024 – 24 Dec 2026:
+| Version | Trades | Wins | Total ₹ | Oct–Dec 2024 | 2025 | 2026 | Without best 2 | Worst run | Feb 2022 – Sep 2024, Nifty pts a trade |
+|---|---|---|---|---|---|---|---|---|---|
+| A_T3 | 341 | 37% | −73,192 | +13,157 | −55,805 | −30,544 | −105,143 | −134,316 | +2.2 |
+| A_TR | 341 | 39% | −38,020 | +18,436 | −40,405 | −16,051 | −69,971 | −103,429 | +0.2 |
+| AF_T3 | 143 | 39% | +12,477 | +5,579 | −3,120 | +10,018 | −13,230 | −25,025 | −1.8 |
+| AF_TR | 143 | 43% | +26,316 | +9,495 | +41 | +16,780 | +609 | −22,571 | −3.0 |
+| B_T3 | 393 | 33% | −81,455 | −22,548 | −56,024 | −2,883 | −99,511 | −91,133 | +3.3 |
+| B_TR | 393 | 38% | −76,598 | −20,394 | −35,541 | −20,663 | −94,351 | −93,034 | +1.9 |
+| BF_T3 | 154 | 38% | +22,976 | −15,262 | −632 | +38,870 | +5,798 | −23,674 | +2.0 |
+| **BF_TR** | 154 | 42% | **+34,798** | −9,987 | +7,460 | +37,325 | +17,620 | −15,815 | 0.0 |
+- The line filter turned both entries from a loss to a profit in the option period, but didn't help in 2022–24. Cost/trail beat the fixed stop in every pair.
+- 1:3 was reached in 22 of 157 BF_T3 and 15 of 146 AF_T3 trades. Worst single trade about −₹5,000 a lot (BF_TR average loss −₹1,314).
+- Without Sep–Dec 2026 (the months the charts came from): BF_TR +₹6,797, AF_TR +₹8,779 over 23 months.
+- BF_TR: 14 of 27 months green; H1/H2 2025 +4,929 / +2,531, H1/H2 2026 +14,972 / +22,353. AF_TR: all the profit is from puts (PE +38,174, CE −11,858), seen after the fact.
