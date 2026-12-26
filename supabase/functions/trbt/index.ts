@@ -119,6 +119,21 @@ Deno.serve(async (req) => {
     const holidays = new Set<string>(((await cfg(db, "holidays"))?.dates ?? []) as string[]);
     const isTrading = (d: string) => wd(d) < 5 && !holidays.has(d);
     const prevTrading = (d: string) => { let p = addDays(d, -1); while (!isTrading(p)) p = addDays(p, -1); return p; };
+    // Observation (26 Dec 2026): Nifty and option 1-min paths side by side for the filtered brk_ trades, entry → 15:14. Rows obs_AF / obs_BF.
+    if (body.set === "obs") {
+      const { data: tr, error } = await db.from("option_bt").select("test,date,expiry,side,status,entry_time,exit_time,entry_value,exit_value,pnl_rs,legs,extra")
+        .in("test", ["brk_AF_TR", "brk_BF_TR"]).gte("date", from).lte("date", to).not("pnl_rs", "is", null);
+      if (error) throw new Error(error.message);
+      const nif = new Map((await up.index("minutes", 1, from, to)).map((c) => [c.t.slice(0, 16), c]));
+      for (const t of tr ?? []) {
+        const path = (await up.opt(t.legs.key, t.date, t.expiry)).filter((c) => { const m = candleSlot(c.t); return m >= t.entry_time.slice(0, 5) && m < "15:15"; })
+          .flatMap((c) => { const n = nif.get(c.t.slice(0, 16)); return n ? [[candleSlot(c.t), n.h, n.l, n.c, c.h, c.l, c.c]] : []; });
+        rows.push({ ...t, test: t.test.replace("brk_", "obs_").replace("_TR", ""), extra: { ...t.extra, path } });
+      }
+      const del = await db.from("option_bt").delete().like("test", "obs\\_%").gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
+      for (let k = 0; k < rows.length; k += 100) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 100)); if (ins.error) throw new Error(ins.error.message); }
+      return json({ from, to, rows: rows.length });
+    }
     const c15 = await up.index("minutes", 15, addDays(from, -40), to), c1 = await up.index("minutes", 1, from, to), daily = await up.index("days", 1, addDays(from, -15), to);
     const dailies = Object.fromEntries(daily.map((d) => [candleDate(d.t), d])), dd = Object.keys(dailies).sort();
     const byDay = new Map<string, Candle[]>(); for (const c of c1) { const d = candleDate(c.t); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d)!.push(c); }
