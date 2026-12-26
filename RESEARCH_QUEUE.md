@@ -229,3 +229,13 @@ From the owner's marks on 15 Sep, 13 Oct and 23 Nov 2026 (`_shared/brk.ts`, `trb
 - 1:3 was reached in 22 of 157 BF_T3 and 15 of 146 AF_T3 trades. Worst single trade about −₹5,000 a lot (BF_TR average loss −₹1,314).
 - Without Sep–Dec 2026 (the months the charts came from): BF_TR +₹6,797, AF_TR +₹8,779 over 23 months.
 - BF_TR: 14 of 27 months green; H1/H2 2025 +4,929 / +2,531, H1/H2 2026 +14,972 / +22,353. AF_TR: all the profit is from puts (PE +38,174, CE −11,858), seen after the fact.
+
+## Two-chart stop (26 Dec 2026, owner approved) — rules fixed before testing
+Same trades as BF_TR (154), cross-check on AF_TR (143); entries unchanged, 1 lot, ±1 pt, real charges, stored 1-min paths (`_shared/twosl.ts`, `trbt` `{"set":"two"}`, tests two_*).
+- **N** = today's Nifty-only stop with cost/trail. **CAP** = N + exit when a 1-min option candle CLOSES at a net loss ≥ ₹2,000. **CAPE** = CAP + a resting
+  option order at a net loss of ₹3,000 (reacts to the low). **COST** = N + after Nifty reaches +1R, exit when the option closes at net zero or below.
+  **SKIP** = N without trades whose Nifty stop is wider than 50 points (≈ ₹2,000 expected loss); no replacement trade that day.
+  **ALLNS** = CAP + emergency + COST. **ALL** = ALLNS + SKIP.
+- Every version is also priced with Nifty-stop exits at the option's LOW of that minute ("stress").
+- **Adopt a part** if the worst trade and the worst losing run shrink and the total falls by less than 10%, on BF, and AF doesn't contradict it.
+- Known before the run: the BF trades with stops above 70 points made most of its profit, so SKIP is expected to cost money.

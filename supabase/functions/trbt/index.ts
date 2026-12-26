@@ -13,6 +13,7 @@ import { candleDate, candleSlot } from "../_shared/time.ts";
 import { dayLevels, openingRange, planV2, simulateHold, simulateV2, V2_DEFAULTS, type V2Opts } from "../_shared/trv2.ts";
 import { simulateSplit } from "../_shared/ideas.ts";
 import { brkDay } from "../_shared/brk.ts";
+import { TWO_VARIANTS, twoSl } from "../_shared/twosl.ts";
 import { supertrend } from "../_shared/popbt.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
@@ -110,6 +111,23 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to);
   const VARIANTS = body.set === "c60" ? ROUND3 : ROUND2, PREFIX = body.set === "brk" ? "brk_" : body.set === "c60" ? "trc_" : "tra_";
+  // Two-chart stop (26 Dec 2026): replays the stored obs_ paths, no Upstox calls. Rows two_BF_* / two_AF_*.
+  if (body.set === "two") {
+    const out: Record<string, unknown>[] = [];
+    for (let a = 0; ; a += 100) {
+      const { data, error } = await db.from("option_bt").select("test,date,expiry,side,entry_time,entry_value,pnl_rs,legs,extra").like("test", "obs\\_%").order("id").range(a, a + 99);
+      if (error) return json({ error: error.message }, 500);
+      for (const t of data ?? []) for (const v of TWO_VARIANTS) {
+        const x = t.extra, r = twoSl(t.side, { entry: x.entry, sl: x.sl, target: x.target, R: x.R, opt: t.entry_value - 1 }, x.path, v.o);
+        out.push({ test: `${t.test.replace("obs_", "two_")}_${v.name}`, date: t.date, expiry: t.expiry, side: t.side, status: r?.status ?? "SKIPPED", entry_time: t.entry_time, exit_day: t.date, exit_time: r?.exit ?? null,
+          legs: t.legs, entry_value: t.entry_value, pnl_rs: r?.pnl ?? null, extra: { R: x.R, base: t.pnl_rs, stress: r?.stress ?? null } });
+      }
+      if ((data ?? []).length < 100) break;
+    }
+    const del = await db.from("option_bt").delete().like("test", "two\\_%"); if (del.error) return json({ error: del.error.message }, 500);
+    for (let k = 0; k < out.length; k += 500) { const ins = await db.from("option_bt").insert(out.slice(k, k + 500)); if (ins.error) return json({ error: ins.error.message }, 500); }
+    return json({ rows: out.length });
+  }
   const token = await researchToken(db);
   if (!token) return json({ error: "no Upstox token (neither Analytics nor daily login)" }, 412);
   const up = new Up(token as string), rows: Record<string, unknown>[] = [];
