@@ -239,3 +239,19 @@ Same trades as BF_TR (154), cross-check on AF_TR (143); entries unchanged, 1 lot
 - Every version is also priced with Nifty-stop exits at the option's LOW of that minute ("stress").
 - **Adopt a part** if the worst trade and the worst losing run shrink and the total falls by less than 10%, on BF, and AF doesn't contradict it.
 - Known before the run: the BF trades with stops above 70 points made most of its profit, so SKIP is expected to cost money.
+
+**Results (26 Dec 2026).** N reproduces BF_TR / AF_TR exactly (297 of 297 trades). 1 lot, Oct 2024 – 24 Dec 2026, costs included:
+| Range breakout (BF) | Trades | Wins | Total ₹ | 2025 | 2026 | Worst trade | Worst run | Stress total |
+|---|---|---|---|---|---|---|---|---|
+| N (Nifty only) | 154 | 42% | +34,798 | +7,460 | +37,325 | −4,983 | −15,815 | +16,902 |
+| **CAP** | 154 | 41% | **+35,573** | +9,867 | +36,871 | **−2,456** | −16,730 | +20,464 |
+| CAPE | 154 | 41% | +35,573 | +9,867 | +36,871 | −2,456 | −16,730 | +20,464 |
+| COST | 154 | 41% | +32,743 | +8,161 | +37,287 | −4,983 | −15,815 | +15,298 |
+| SKIP | 112 | 38% | −2,099 | −3,407 | +10,969 | −2,773 | −22,392 | −15,366 |
+| ALLNS | 154 | 40% | +33,518 | +10,568 | +36,833 | −2,456 | −16,730 | +18,860 |
+| ALL | 112 | 37% | −4,524 | −4,308 | +11,518 | −2,407 | −21,510 | −16,787 |
+- Red-green cross-check (AF) totals: N +26,316 · CAP +24,869 (worst −5,226 → −3,409, run −22,571 → −22,125) · CAPE +24,123 · COST +16,379 · SKIP +9,011.
+- **CAP** halves the worst trade at no cost in total; it misses the strict bar only on the worst run (₹915 deeper on BF). It fired 18 times on BF: 14 smaller
+  losses, 4 worse (2 of them would have become winners). The emergency order never fired on BF, once on AF (the 26 May 2026 spike, ₹846 worse).
+- **COST** and **SKIP** rejected. The 42 BF trades with stops above 50 points made +36,897, more than the whole profit; the 112 others lost 2,099.
+- Stress (every Nifty-stop exit at the option's low of that minute) halves the profit: exit quality matters.
