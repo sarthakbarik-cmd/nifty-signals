@@ -198,3 +198,18 @@ Pass bar: ≥ 60% wins, total profit, both halves positive, and still positive w
   −205, 2023 −148, 2024 −650, 2025 +697, 2026 +316.
 - **3. Dip in an uptrend: fail.** Nifty alone 2006–2026: 191 trades, 65% wins, avg +0.25% (win +1.42%, loss −1.98%). Monthly ITM CE:
   Oct–Dec 2024 −₹70,105 (5 trades), 2025 +₹28,745 (11, 64%), 2026 +₹991 (3) = −₹40,369; CS (25% stop) −₹6,169; N −₹44,048.
+
+## Owner's setup from marked charts (26 Dec 2026, owner approved the backtest) — rules fixed before testing
+From the owner's marks on 15 Sep, 13 Oct and 23 Nov 2026 (`_shared/brk.ts`, `trbt` `{"set":"brk"}`, tests brk_*). The two entries are tested separately.
+- **Both:** closed 15-min Nifty candles; break candle body ≥ 60% of its range and its close on the trade side of EMA20; entry at the open of the
+  next candle, 09:45–14:15; first signal of the day only (one trade per setup per day); ATM weekly option (next week's on expiry day and the day
+  before), 1 lot, ±1 pt slippage, real charges; exits decided on Nifty 1-min candles, stop first; out at 15:15.
+- **A, red-green break:** the candle before is the opposite colour; the break candle closes beyond that candle's body and crosses a level (R1, R2, PDH,
+  PDC, CPR top/bottom, PDL, S1, S2, or the 09:15 candle's high/low). EMA20 alone isn't a level. Stop = 5 pts beyond the two candles' extreme.
+- **B, range breakout:** the previous 6 candles of the day span ≤ 2.5 × ATR(14); the break candle closes outside that range. Stop = 5 pts beyond the break candle.
+- **F (line filter), tested with and without:** Supertrend(10,3) agrees and EMA20 is on the trade side of EMA50 by ≥ 0.8 × ATR(14).
+- **Exits:** T3 = fixed stop, target 1:3 · TR = the same, but from +1R the stop goes to the entry and then trails 1R behind the best price.
+- **Periods:** Nifty points Jan 2022 – Sep 2024 (no option prices); real option prices Oct 2024 – 24 Dec 2026. An option trade needs about 8 Nifty pts to break even.
+- **Pass bar:** profit in 2025 and in 2026, still positive without the 2 best trades, and more than 8 pts a trade on 2022–24. Win rate is reported against
+  the 60% rule; the owner decides whether that rule fits a 1:3 target.
+- **Known bias:** the numbers (60% body, 0.8 ATR, 2.5 ATR, first-candle level) were chosen looking at 10 days of Sep–Dec 2026, so that stretch is reported separately.
