@@ -11,6 +11,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { atrSeries, ema, evaluateSetup, settingsFrom, type Side } from "../_shared/strategy.ts";
 import { candleDate, candleSlot } from "../_shared/time.ts";
 import { dayLevels, openingRange, planV2, simulateHold, simulateV2, V2_DEFAULTS, type V2Opts } from "../_shared/trv2.ts";
+import { simulateSplit } from "../_shared/ideas.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -81,10 +82,17 @@ class Up {
 
 // Round 1 (2 Dec, test prefix "tr_"): CUR vs v2 level-based V15/V30/V45/V30NB/V30W — v2 lost in every form (results kept in option_bt).
 // Round 2 (3 Dec, prefix "tra_", owner chose option A): current entry/stop/2R target, different exits.
-type V = { name: string; kind: "CUR" | "V2" | "A"; o?: V2Opts; a?: { hold: number | null; trail: boolean }; win: [string, string]; max: number; bias: boolean };
-const PREFIX = "tra_";
+type V = { name: string; kind: "CUR" | "V2" | "A"; o?: V2Opts; a?: { hold: number | null; trail: boolean }; win: [string, string]; max: number; bias: boolean; itm?: number; split?: boolean };
 const W: [string, string] = ["09:30", "14:30"];
-const VARIANTS: V[] = [
+// Round 3 (26 Dec 2026, prefix "trc_", body.set = "c60"): Trend Rider 60 as it is, 1 ITM, with the 09:20 trend only, and 2 lots (1R / cost).
+const ROUND3: V[] = [
+  { name: "C60", kind: "A", a: { hold: 60, trail: false }, win: W0(), max: 2, bias: false },
+  { name: "C60I", kind: "A", a: { hold: 60, trail: false }, win: W0(), max: 2, bias: false, itm: 1 },
+  { name: "C60T", kind: "A", a: { hold: 60, trail: false }, win: W0(), max: 2, bias: true },
+  { name: "C60S", kind: "A", a: { hold: 60, trail: false }, win: W0(), max: 2, bias: false, split: true },
+];
+function W0(): [string, string] { return ["09:30", "14:30"]; }
+const ROUND2: V[] = [
   { name: "CUR", kind: "CUR", win: W, max: 2, bias: false },
   { name: "C60", kind: "A", a: { hold: 60, trail: false }, win: W, max: 2, bias: false },
   { name: "C90", kind: "A", a: { hold: 90, trail: false }, win: W, max: 2, bias: false },
@@ -99,6 +107,7 @@ Deno.serve(async (req) => {
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to);
+  const VARIANTS = body.set === "c60" ? ROUND3 : ROUND2, PREFIX = body.set === "c60" ? "trc_" : "tra_";
   const token = await researchToken(db);
   if (!token) return json({ error: "no Upstox token (neither Analytics nor daily login)" }, 412);
   const up = new Up(token as string), rows: Record<string, unknown>[] = [];
@@ -117,7 +126,8 @@ Deno.serve(async (req) => {
       const prev = dd.filter((d) => d < day).pop(); if (!prev) continue;
       const lv = { ...computeLevels(dailies[prev], s.no_trade_band), based_on: prev }, oneMin = byDay.get(day)!;
       const bias = morningBias(oneMin, lv).bias, orr = openingRange(oneMin), levels = dayLevels(lv, orr.h, orr.l);
-      const exp = pickExpiry(day, up.expiries, prevTrading);
+      const exp0 = pickExpiry(day, up.expiries, prevTrading);
+      const exp = exp0 && exp0 <= addDays(day, 16) ? exp0 : null; // no option data that far back → Nifty points only
       const state = Object.fromEntries(VARIANTS.map((v) => [v.name, { busy: "00:00", n: 0 }]));
       const idxs = c15.map((c, i) => (candleDate(c.t) === day ? i : -1)).filter((i) => i >= 0);
       for (const i of idxs) {
@@ -145,11 +155,25 @@ Deno.serve(async (req) => {
             base.extra = { ...base.extra, sl_at: p.slName, target_at: p.tgName };
           }
           if (!ex) { rows.push({ ...base, status: "CANCELLED", reason: "trigger not hit" }); continue; }
+          if (v.split) {
+            const sp = simulateSplit(st.side, st.trigger, plan, oneMin, st.bClose, st.validUntil, v.a!.hold!)!;
+            const [l1, l2] = sp.legs, pt = (x: number) => (st.side === "CE" ? 1 : -1) * (x - st.trigger);
+            sv.n++; sv.busy = l2.exit;
+            base.extra = { ...base.extra, sl: plan.sl, target: plan.target, R: plan.R, pts: r2(pt(l1.price) + pt(l2.price)), lot1: l1.status, lot2: l2.status, lots: 2 };
+            const row = { ...base, status: `${l1.status}/${l2.status}`, entry_time: sp.entry, exit_day: day, exit_time: l2.exit };
+            const strike = atmStrike(st.trigger), key = exp ? await up.key(exp, strike, st.side) : null, oc = key ? await up.opt(key, day, exp!) : [];
+            const cl = (m: string) => closeAt(oc, day, m >= "15:15" ? "15:14" : m), pi = cl(sp.entry), p1 = cl(l1.exit), p2 = cl(l2.exit);
+            if (pi == null || p1 == null || p2 == null) { rows.push({ ...row, reason: "no option prices" }); continue; }
+            const inP = pi + 0.5, outs = [p1, p2].map((x) => Math.max(0.05, x - 0.5));
+            const ch = legCharges(inP * LOT * 2, "BUY").total + outs.reduce((a, x) => a + legCharges(x * LOT, "SELL").total, 0);
+            rows.push({ ...row, legs: { strike, key }, entry_value: r2(inP), exit_value: r2((outs[0] + outs[1]) / 2), pnl_rs: Math.round((outs[0] + outs[1] - 2 * inP) * LOT - ch), extra: { ...base.extra, charges: Math.round(ch) } });
+            continue;
+          }
           sv.n++; sv.busy = ex.exit;
           const pts = r2((st.side === "CE" ? 1 : -1) * (ex.price - st.trigger));
           base.extra = { ...base.extra, sl: plan.sl, target: plan.target, R: plan.R, pts, r_mult: r2(pts / plan.R) };
           if (!exp) { rows.push({ ...base, status: ex.status, entry_time: ex.entry, exit_day: day, exit_time: ex.exit, reason: "no expiry data" }); continue; }
-          const strike = atmStrike(st.trigger), key = await up.key(exp, strike, st.side);
+          const strike = atmStrike(st.trigger) - (st.side === "CE" ? 50 : -50) * (v.itm ?? 0), key = await up.key(exp, strike, st.side);
           const oc = key ? await up.opt(key, day, exp) : [];
           const exitMin = ex.exit >= "15:15" ? "15:14" : ex.exit;
           const oIn = closeAt(oc, day, ex.entry), oOut = closeAt(oc, day, exitMin);

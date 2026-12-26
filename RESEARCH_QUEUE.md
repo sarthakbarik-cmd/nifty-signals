@@ -175,3 +175,16 @@ Rules fixed before testing (`_shared/ic.ts`, `popbt` body `{"sim":"IC","month":"
 - Avg max profit ₹15,994 / max loss ₹28,268 per lot → margin ≈ ₹40–60k. LEG ≈ +₹2,300 a year on that margin ≈ 4–5% a
   year: below a fixed deposit, with month-to-month swings of −₹10k to +₹15k. Verdict: no edge worth the risk; not adopted.
 - Owner 26 Dec 2026: iron condor dropped; back to options buying only.
+
+## Three ideas (26 Dec 2026, owner approved) — rules fixed before testing
+Pass bar: ≥ 60% wins, total profit, both halves positive, and still positive without the 2 best trades.
+- **1. Trend Rider 60** (`trbt` `{"set":"c60"}`, tests trc_*): live Trend Rider entry unchanged (15-min EMA20/50 trend + CPR side,
+  pullback to EMA20, confirmation candle, trigger ±5; ATR(14) stop, 2R target, max 2 a day, 09:30–14:30), out after 60 min.
+  Deciding test: **C60** on Jan–Nov 2025 (no earlier result for those months). Side versions: C60I 1 strike ITM · C60T only with
+  the 09:20 trend · C60S 2 lots (lot 1 at +1R, then lot 2's stop at cost, 2R / 60 min). Real charges, ±0.5 pt slippage as in the
+  Dec 2025 – Dec 2026 test. Also Nifty points for 2022–2024 (no option prices before Oct 2024).
+- **2. Late-day momentum** (`popbt` `{"sim":"LATE"}`): 09:15 open → 09:29 close move > 0.75 × SD of the previous 60 mornings → buy
+  that side at 14:45, sell at 15:15, no stop. 2 ITM (main) and ATM; ±1 pt, real charges. Nifty points from 2022.
+- **3. Dip in an uptrend** (`popbt` `{"sim":"DIP"}`): Nifty > 200-day average and RSI(2) < 10 → monthly CE 100 pts ITM (≥ 10 days
+  left); sell when Nifty > 5-day average or after 5 sessions. C decided 15:20 / traded 15:21 (main) · CS + 25% premium stop ·
+  N next session 09:20. Holds overnight. Nifty-only check on daily candles from 2006.

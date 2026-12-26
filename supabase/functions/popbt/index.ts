@@ -12,6 +12,8 @@ import { atmStrike, LOT, pickExpiry } from "../_shared/optbt.ts";
 import { adx, type Bar, bars5, barsN, type Day, dayPlans, exitFixed, mcIndicators, mcPlans, type VBar, entryMinute, EXTRA, exitMinute, fisher, hhmm, STRATS, supertrendFull } from "../_shared/popbt.ts";
 import { researchToken } from "../_shared/research_token.ts";
 import { type L2Cfg, simulateL2, type SimTrade } from "../_shared/l2sim.ts";
+import { dipBuy, dipExit, lateSide } from "../_shared/ideas.ts";
+import { legCharges } from "../_shared/practice.ts";
 import { type Cand, type DBar, deltaFromPrice, type Leg, pickWing, walkIC } from "../_shared/ic.ts";
 
 const COST = 80, SLIP = 1; // ₹ charges per round trip, points of slippage per side
@@ -169,6 +171,8 @@ Deno.serve(async (req) => {
   if (body.check === "analytics") return json(await analyticsCheck());
   if (body.sim === "L2") return json(await l2Sim(db, body));
   if (body.sim === "IC") return json(await ironCondor(db, String(body.month)));
+  if (body.sim === "LATE") return json(await lateDay(db, String(body.from), String(body.to), !!body.index));
+  if (body.sim === "DIP") return json(await dip(db, String(body.from), String(body.to), !!body.index));
   if (body.sim === "BIAS920") { // owner 25 Dec 2026: how often was the 09:20 CPR bias right? (Nifty only, read-only)
     const t = await researchToken(db); if (!t) return json({ error: "no token" }, 412);
     const up = new Up(t);
@@ -420,4 +424,104 @@ async function ironCondor(db: ReturnType<typeof admin>, month: string) {
   }
   await save(rows);
   return out;
+}
+
+const rt = (inP: number, outP: number) => Math.round((outP - inP) * LOT - legCharges(inP * LOT, "BUY").total - legCharges(outP * LOT, "SELL").total);
+async function saveRows(db: ReturnType<typeof admin>, like: string, from: string, to: string, rows: Record<string, unknown>[]) {
+  const del = await db.from("option_bt").delete().like("test", like).gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
+  for (let i = 0; i < rows.length; i += 500) { const ins = await db.from("option_bt").insert(rows.slice(i, i + 500)); if (ins.error) throw new Error(ins.error.message); }
+}
+
+/** owner 26 Dec 2026, idea 2: first-15-min move > 0.75 SD (60 sessions) → buy that side at 14:45, sell at 15:15. ATM and 2 ITM. */
+async function lateDay(db: ReturnType<typeof admin>, from: string, to: string, indexOnly: boolean) {
+  const t = await researchToken(db); if (!t) return { error: "no token" };
+  const up = new Up(t), by = new Map<string, Map<number, Candle>>();
+  for (const k of await up.nifty1m(addDays(from, -110), to)) { const m = minute(k.t), d = k.t.slice(0, 10); if (m < 0 || m > 374 || wd(d) > 4) continue; if (!by.has(d)) by.set(d, new Map()); by.get(d)!.set(m, k); }
+  const days = [...by.keys()].sort().filter((d) => by.get(d)!.size > 300), moves: number[] = [], rows: Record<string, unknown>[] = [], ix: { d: string; side: string; pts: number }[] = [];
+  const ex = indexOnly ? [] : await up.expiries();
+  for (const d of days) {
+    const b = by.get(d)!, o = b.get(0)?.o, c = b.get(14)?.c; if (o == null || c == null) continue;
+    const mv = c / o - 1, side = lateSide(moves, mv); moves.push(mv);
+    const s0 = b.get(330)?.o, s1 = b.get(360)?.o;
+    if (d < from || !side || s0 == null || s1 == null) continue;
+    const pts = Math.round(((side === "CE" ? 1 : -1) * (s1 - s0)) * 100) / 100; ix.push({ d, side, pts });
+    if (indexOnly) continue;
+    const expiry = pickExpiry(d, ex, (x) => days.filter((y) => y < x).pop() ?? "");
+    for (const itm of [0, 2]) {
+      const base = { test: `pop_LATE_I${itm}`, date: d, side, expiry, entry_time: "14:45", exit_time: "15:15", exit_day: d, extra: { itm, nifty_pts: pts, spot_in: s0 } };
+      const strike = atmStrike(s0) - (side === "CE" ? 50 : -50) * itm, key = expiry ? await up.key(expiry, strike, side) : null;
+      const oc = key ? await up.opt(key, d) : [], i = openAt(oc, d, "14:45"), x = openAt(oc, d, "15:15");
+      if (i == null || x == null) { rows.push({ ...base, status: "SKIPPED", reason: "no option price" }); continue; }
+      rows.push({ ...base, status: "TIME", legs: { strike, key }, entry_value: i + SLIP, exit_value: x - SLIP, pnl_rs: rt(i + SLIP, x - SLIP) });
+    }
+  }
+  if (!indexOnly) await saveRows(db, "pop\\_LATE\\_%", from, to, rows);
+  return { from, to, days: days.filter((d) => d >= from).length, ix };
+}
+
+/** owner 26 Dec 2026, idea 3: Nifty above its 200-day average and RSI(2) < 10 → monthly CE 100 pts ITM; sell when Nifty is above
+ *  its 5-day average or after 5 sessions. C = decided at 15:20, traded 15:21 · CS = C + 25% premium stop · N = decided on the close,
+ *  traded next session 09:20. One position at a time. index → Nifty points only, from daily candles (close-to-close / next open). */
+async function dip(db: ReturnType<typeof admin>, from: string, to: string, indexOnly: boolean) {
+  const t = await researchToken(db); if (!t) return { error: "no token" };
+  const up = new Up(t);
+  const dl: Candle[] = [];
+  for (let s = addDays(from, -420); s <= to; s = addDays(s, 1800)) { const e = addDays(s, 1799) < to ? addDays(s, 1799) : to; dl.push(...up.candles((await up.get(`/v3/historical-candle/${enc("NSE_INDEX|Nifty 50")}/days/1/${e}/${s}`)).data?.candles)); }
+  const D = dl.map((k) => ({ d: k.t.slice(0, 10), o: k.o, c: k.c })).filter((k) => wd(k.d) < 5), cl = D.map((k) => k.c);
+  if (indexOnly) {
+    const out: Record<string, unknown>[] = [];
+    for (let i = 200; i < D.length; i++) {
+      if (D[i].d < from || !dipBuy(cl.slice(0, i + 1))) continue;
+      let j = i + 1; while (j < D.length && !dipExit(cl.slice(0, j + 1), j - i)) j++;
+      if (j >= D.length) break;
+      out.push({ d: D[i].d, x: D[j].d, held: j - i, pct: Math.round((cl[j] / cl[i] - 1) * 1e4) / 100, n_pct: D[j + 1] ? Math.round((D[j + 1].o / D[i + 1].o - 1) * 1e4) / 100 : null });
+      i = j - 1; // the exit day itself may give a new signal only if it is again a dip (it closed above its 5-day average, so no)
+    }
+    return { from, to, first: D[0]?.d, trades: out };
+  }
+  const m1 = new Map<string, number>(); // spot at 15:20
+  for (const k of await up.nifty1m(from, to)) if (minute(k.t) === 365) m1.set(k.t.slice(0, 10), k.o);
+  const all = (await up.expiries()).sort(), rows: Record<string, unknown>[] = [], idx = new Map(D.map((k, i) => [k.d, i]));
+  const contract = async (day: string, spot: number, at: string) => {
+    const strike = Math.round(spot / 100) * 100 - 100;
+    for (const m of [...new Set(all.map((e) => e.slice(0, 7)))].filter((x) => x >= day.slice(0, 7)).slice(0, 3)) {
+      for (const e of all.filter((x) => x.startsWith(m) && x >= day).reverse()) {
+        const key = await up.key(e, strike, "CE"), px = key ? openAt(await up.opt(key, day), day, at) : null;
+        if (px == null) continue;
+        if (e < addDays(day, 10)) break;
+        return { key: key!, expiry: e, strike, px };
+      }
+    }
+    return null;
+  };
+  for (const v of ["C", "CS", "N"] as const) {
+    for (let i = 200; i < D.length; i++) {
+      if (D[i].d < from) continue;
+      const near = v !== "N", at = near ? "15:21" : "09:20";
+      const ser = (q: number) => (near ? (m1.has(D[q].d) ? [...cl.slice(0, q), m1.get(D[q].d)!] : null) : cl.slice(0, q + 1));
+      const s0 = ser(i); if (!s0 || !dipBuy(s0)) continue;
+      const e = near ? i : i + 1; if (!D[e]) break;
+      const base = { test: `pop_DIP_${v}`, date: D[e].d, side: "CE", entry_time: at, extra: { signal: D[i].d } as Record<string, unknown> };
+      let x = -1; for (let j = i + 1; j < D.length; j++) { const s = ser(j); if (s && dipExit(s, j - i)) { x = near ? j : j + 1; break; } }
+      if (x < 0 || !D[x]) { rows.push({ ...base, status: "SKIPPED", reason: "still open at the end of the data" }); break; }
+      const spot = near ? s0[s0.length - 1] : D[e].o, k = await contract(D[e].d, spot, at);
+      i = x - (near ? 0 : 1); // flat again: look for a new dip from the session after the exit decision
+      if (!k) { rows.push({ ...base, status: "SKIPPED", reason: "no option price / expiry not in the data" }); continue; }
+      const inP = k.px + SLIP, stop = v === "CS" ? inP * 0.75 : null;
+      let outP: number | null = null, xd = D[x].d, xt = at, st = "RULE", low = inP;
+      for (let q = e; q <= x && outP == null; q++) {
+        for (const o of await up.opt(k.key, D[q].d)) {
+          const s = candleSlot(o.t); if ((q === e && s <= at) || (q === x && s >= at)) continue;
+          low = Math.min(low, o.l);
+          if (stop != null && o.l <= stop) { outP = Math.min(o.o, stop) - SLIP; xd = D[q].d; xt = s; st = "STOP"; break; }
+        }
+      }
+      if (outP == null) { const p = openAt(await up.opt(k.key, D[x].d), D[x].d, at); if (p == null) { rows.push({ ...base, status: "SKIPPED", reason: "no exit price" }); continue; } outP = p - SLIP; }
+      const sx = near ? m1.get(D[x].d)! : D[x].o;
+      rows.push({ ...base, expiry: k.expiry, status: st, exit_day: xd, exit_time: xt, legs: { strike: k.strike, key: k.key }, entry_value: inP, exit_value: outP, pnl_rs: rt(inP, outP),
+        extra: { ...base.extra, spot_in: spot, spot_out: sx, nifty_pts: Math.round(sx - spot), held: idx.get(xd)! - e, worst_open_rs: Math.round((low - inP) * LOT) } });
+    }
+  }
+  await saveRows(db, "pop\\_DIP\\_%", from, to, rows);
+  return { from, to, n: rows.length, skipped: rows.filter((r) => r.status === "SKIPPED").map((r) => [r.test, r.date, r.reason]) };
 }
