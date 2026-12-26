@@ -12,6 +12,8 @@ import { atrSeries, ema, evaluateSetup, settingsFrom, type Side } from "../_shar
 import { candleDate, candleSlot } from "../_shared/time.ts";
 import { dayLevels, openingRange, planV2, simulateHold, simulateV2, V2_DEFAULTS, type V2Opts } from "../_shared/trv2.ts";
 import { simulateSplit } from "../_shared/ideas.ts";
+import { brkDay } from "../_shared/brk.ts";
+import { supertrend } from "../_shared/popbt.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -107,7 +109,7 @@ Deno.serve(async (req) => {
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to);
-  const VARIANTS = body.set === "c60" ? ROUND3 : ROUND2, PREFIX = body.set === "c60" ? "trc_" : "tra_";
+  const VARIANTS = body.set === "c60" ? ROUND3 : ROUND2, PREFIX = body.set === "brk" ? "brk_" : body.set === "c60" ? "trc_" : "tra_";
   const token = await researchToken(db);
   if (!token) return json({ error: "no Upstox token (neither Analytics nor daily login)" }, 412);
   const up = new Up(token as string), rows: Record<string, unknown>[] = [];
@@ -122,7 +124,27 @@ Deno.serve(async (req) => {
     const byDay = new Map<string, Candle[]>(); for (const c of c1) { const d = candleDate(c.t); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d)!.push(c); }
     const closes = c15.map((c) => c.c), e20 = ema(closes, s.ema_fast), e50 = ema(closes, s.ema_slow), at = atrSeries(c15);
     const days = [...byDay.keys()].filter((d) => d >= from && d <= to).sort();
-    for (const day of days) {
+    // Owner's red-green break / range breakout (26 Dec 2026, rules in _shared/brk.ts and RESEARCH_QUEUE.md)
+    if (body.set === "brk") {
+      const b15 = c15.filter((c) => { const t = candleSlot(c.t); return t >= "09:15" && t < "15:30"; }), cl = b15.map((c) => c.c);
+      const ind = { e20: ema(cl, 20), e50: ema(cl, 50), atr: atrSeries(b15), dir: supertrend(b15 as any, 10, 3) } as any;
+      for (const day of days) {
+        const prev = dd.filter((d) => d < day).pop(); if (!prev) continue;
+        const lv = computeLevels(dailies[prev], s.no_trade_band) as any, oneMin = byDay.get(day)!;
+        const levels = ["R2", "R1", "PDH", "TC", "BC", "PDC", "PDL", "S1", "S2"].map((n) => ({ name: n, v: lv[n] as number }));
+        const exp0 = pickExpiry(day, up.expiries, prevTrading), exp = exp0 && exp0 <= addDays(day, 16) ? exp0 : null;
+        for (const t of brkDay(b15, b15.map((c, i) => (candleDate(c.t) === day ? i : -1)).filter((i) => i >= 0), ind, levels, oneMin)) {
+          const strike = atmStrike(t.entry), key = exp ? await up.key(exp, strike, t.s.side) : null, oc = key ? await up.opt(key, day, exp!) : [];
+          const row = { test: `brk_${t.variant}`, date: day, expiry: exp, side: t.s.side, status: t.status, entry_time: t.s.entrySlot, exit_day: day, exit_time: t.exit, legs: { strike, key },
+            extra: { b_time: t.s.b_time, crossed: t.s.crossed, filter: t.s.filter, gap: t.s.gap, entry: t.entry, sl: t.sl, target: t.target, R: r2(t.R), pts: r2(t.pts), r_mult: r2(t.pts / t.R) } as Record<string, unknown> };
+          const oIn = closeAt(oc, day, t.s.entrySlot), oOut = closeAt(oc, day, t.exit >= "15:15" ? "15:14" : t.exit);
+          if (oIn == null || oOut == null) { rows.push({ ...row, reason: "no option prices" }); continue; }
+          const inP = oIn + 1, outP = Math.max(0.05, oOut - 1), ch = legCharges(inP * LOT, "BUY").total + legCharges(outP * LOT, "SELL").total;
+          rows.push({ ...row, entry_value: r2(inP), exit_value: r2(outP), pnl_rs: Math.round((outP - inP) * LOT - ch), extra: { ...row.extra, charges: Math.round(ch) } });
+        }
+      }
+    }
+    if (body.set !== "brk") for (const day of days) {
       const prev = dd.filter((d) => d < day).pop(); if (!prev) continue;
       const lv = { ...computeLevels(dailies[prev], s.no_trade_band), based_on: prev }, oneMin = byDay.get(day)!;
       const bias = morningBias(oneMin, lv).bias, orr = openingRange(oneMin), levels = dayLevels(lv, orr.h, orr.l);

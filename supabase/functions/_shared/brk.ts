@@ -5,6 +5,7 @@
 import type { Candle } from "./candles.ts";
 import type { Side } from "./strategy.ts";
 import { candleDate, candleSlot } from "./time.ts";
+import { simulateHold } from "./trv2.ts";
 
 export const BRK = { body: 0.6, buf: 5, rangeN: 6, rangeAtr: 2.5, gapAtr: 0.8, rr: 3, firstEntry: "09:45", lastEntry: "14:15" };
 export interface Ind { e20: number[]; e50: number[]; atr: (number | null)[]; dir: number[] }
@@ -43,3 +44,17 @@ export function brkPlan(side: Side, entry: number, stop: number) {
   return R > 0 ? { sl: stop, target: entry + dir * BRK.rr * R, R } : null;
 }
 export const BRK_VARIANTS = (["A", "B"] as const).flatMap((s) => [false, true].flatMap((f) => [false, true].map((trail) => ({ name: `${s}${f ? "F" : ""}_${trail ? "TR" : "T3"}`, setup: s, filter: f, trail }))));
+
+export interface BrkTrade { variant: string; s: Brk; entry: number; R: number; sl: number; target: number; exit: string; price: number; status: string; pts: number }
+/** One day's trades: for each variant the first signal that qualifies. `idxs` = positions of the day's candles in `c`. */
+export function brkDay(c: Candle[], idxs: number[], ind: Ind, levels: { name: string; v: number }[], oneMin: Candle[]): BrkTrade[] {
+  const sig = idxs.flatMap((i) => brkAt(c, i, ind, levels)), out: BrkTrade[] = [];
+  for (const v of BRK_VARIANTS) {
+    const s = sig.find((x) => x.setup === v.setup && (!v.filter || x.filter)); if (!s) continue;
+    const k = oneMin.find((x) => candleSlot(x.t) >= s.entrySlot); if (!k) continue;
+    const p = brkPlan(s.side, k.o, s.stop); if (!p) continue;
+    const ex = simulateHold(s.side, k.o, p, oneMin, candleSlot(k.t), "15:15", { hold: null, trail: v.trail }); if (!ex) continue;
+    out.push({ variant: v.name, s, entry: k.o, ...p, exit: ex.exit, price: ex.price, status: ex.status, pts: (ex.price - k.o) * (s.side === "CE" ? 1 : -1) });
+  }
+  return out;
+}
