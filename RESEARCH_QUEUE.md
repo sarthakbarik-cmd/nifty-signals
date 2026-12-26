@@ -261,3 +261,16 @@ Same trades as BF_TR (154), cross-check on AF_TR (143); entries unchanged, 1 lot
 - Worked out at 15:36 from the day's 1-min candles (retry 15:44). No orders, no messages of its own: one line in the 16:00 summary and a card in Reports → Trend, compared with Trend Rider over the same days.
 - Review after 20 trades. The rules don't change before that.
 - Candlestick pattern alerts and tracking (Signal Desk "candle at a key level") were removed and restored the same day on the owner's request: they stay on, beside the PDH/PDL breakout alerts.
+
+## DD Nifty 4-indicator setup (Upsurge Club podcast, from the owner's PDF; owner approved the backtest 26 Dec 2026) — rules fixed before testing
+`_shared/dd.ts`, `trbt` `{"set":"dd"}`, tests dd_*. Source: the owner's written summary of the video; it describes calls only, puts are the mirror.
+- **Candles:** 5-min Nifty spot, 09:15–15:29, indicators run on across days. Decided on closed candles; entry in the next minute. Signal candle closes 09:20–14:30.
+- **Steps, added one by one:** S1 Supertrend(10,3) green → CE, red → PE · S2 + RSI(14, Wilder) > 70 / < 30 · S3 + close above R1 / below S1 (standard daily
+  pivots) · S4 + close outside the Bollinger band (20, 2 SD). Entry whenever flat and all conditions of the step are true.
+- **Exit:** a 5-min close that turns the Supertrend (stop and trail in one), else 15:15. Next entry only after that. No overnight.
+- **Versions of S4:** every signal (A) or only the day's first (F) · strike ATM or P1 (premium nearest 1% of Nifty at the signal, 50-pt strikes) · N = Supertrend
+  exit only, C = also out when the option's 1-min close is a net loss ≥ ₹2,000 (then nothing more until the Supertrend turns). S1–S3: every signal, ATM, N.
+- **Money:** 1 lot, weekly expiry (next week's on expiry day and the day before), ±1 pt slippage, real charges, real option candles Oct 2024 – 24 Dec 2026.
+  Nifty points only for 2022 – Sep 2024 (about 8 pts a trade needed to cover option costs).
+- **Pass bar:** profit in 2025 and in 2026, and still positive without the 2 best trades. Compared with Trend Rider 60 and the range breakout with cap.
+- **Trend-day check:** what S4 did on 15 Sep, 13 Oct, 20 Nov and 23 Nov 2026.

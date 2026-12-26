@@ -14,7 +14,8 @@ import { dayLevels, openingRange, planV2, simulateHold, simulateV2, V2_DEFAULTS,
 import { simulateSplit } from "../_shared/ideas.ts";
 import { brkDay } from "../_shared/brk.ts";
 import { brkInd } from "../_shared/brklive.ts";
-import { TWO_VARIANTS, twoSl } from "../_shared/twosl.ts";
+import { bars5m, ddDay, ddInd, type Step, strikeNear } from "../_shared/dd.ts";
+import { net, TWO, TWO_VARIANTS, twoSl } from "../_shared/twosl.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -151,6 +152,42 @@ Deno.serve(async (req) => {
       const del = await db.from("option_bt").delete().like("test", "obs\\_%").gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
       for (let k = 0; k < rows.length; k += 100) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 100)); if (ins.error) throw new Error(ins.error.message); }
       return json({ from, to, rows: rows.length });
+    }
+    // DD Nifty 4-indicator setup (26 Dec 2026, rules in _shared/dd.ts and RESEARCH_QUEUE.md). "steps" picks which steps to price. Rows dd_S<step>_<strike>_<N|C>.
+    if (body.set === "dd") {
+      const steps = (Array.isArray(body.steps) ? body.steps : [2, 3, 4]) as Step[];
+      const c1 = await up.index("minutes", 1, addDays(from, -21), to), daily = await up.index("days", 1, addDays(from, -15), to), b = bars5m(c1), x = ddInd(b);
+      const byDay = new Map<string, Candle[]>(), idx = new Map<string, number[]>();
+      for (const c of c1) { const d = candleDate(c.t); if (d >= from) byDay.set(d, [...(byDay.get(d) ?? []), c]); }
+      b.forEach((c, i) => { const d = candleDate(c.t); if (d >= from) idx.set(d, [...(idx.get(d) ?? []), i]); });
+      for (const [day, ix] of idx) {
+        const prev = daily.filter((d) => candleDate(d.t) < day).pop(), exp0 = pickExpiry(day, up.expiries, prevTrading), exp = exp0 && exp0 <= addDays(day, 16) ? exp0 : null;
+        if (!prev) continue;
+        const lv = computeLevels(prev, s.no_trade_band), oneMin = byDay.get(day)!;
+        const load = async (strike: number, side: Side) => { const key = exp ? await up.key(exp, strike, side) : null; return key ? await up.opt(key, day, exp!) : []; };
+        for (const step of steps) for (const [n, t] of ddDay(b, ix, x, lv, oneMin, step).entries()) {
+          const atm = atmStrike(t.entry), before = `${pad(Math.floor((toMin(t.entry_time) - 1) / 60))}:${pad((toMin(t.entry_time) - 1) % 60)}`;
+          const strikes: [string, number | null][] = [["ATM", atm]];
+          if (step === 4) strikes.push(["P1", await strikeNear(atm, t.side, t.entry / 100, async (k) => closeAt(await load(k, t.side), day, before))]);
+          for (const [tag, strike] of strikes) for (const cap of step === 4 ? [false, true] : [false]) {
+            const row = { test: `dd_S${step}_${tag}_${cap ? "C" : "N"}`, date: day, expiry: exp, side: t.side, status: t.status, entry_time: t.entry_time, exit_day: day, exit_time: t.exit_time, legs: { strike },
+              extra: { n, b_time: t.b_time, entry: t.entry, exit: t.exit, pts: r2(t.pts), dist: r2(t.dist) } as Record<string, unknown> };
+            const oc = strike == null ? [] : (await load(strike, t.side)).filter((c) => candleSlot(c.t) >= "09:15"), oIn = closeAt(oc, day, t.entry_time);
+            let out = closeAt(oc, day, t.exit_time >= "15:15" ? "15:14" : t.exit_time);
+            if (oIn == null || out == null) { rows.push({ ...row, reason: "no option prices" }); continue; }
+            const inP = oIn + 1, sell = (v: number) => Math.max(0.05, v - 1);
+            if (cap) for (const c of oc) {
+              const m = candleSlot(c.t);
+              if (m <= t.entry_time || m >= (t.exit_time >= "15:15" ? "15:14" : t.exit_time)) continue;
+              if (net(inP, sell(c.c)) <= -TWO.cap) { out = c.c; row.status = "CAP" as typeof row.status; row.exit_time = m; break; }
+            }
+            rows.push({ ...row, entry_value: r2(inP), exit_value: r2(sell(out)), pnl_rs: Math.round(net(inP, sell(out))) });
+          }
+        }
+      }
+      for (const step of steps) { const del = await db.from("option_bt").delete().like("test", `dd\\_S${step}\\_%`).gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message); }
+      for (let k = 0; k < rows.length; k += 200) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 200)); if (ins.error) throw new Error(ins.error.message); }
+      return json({ from, to, rows: rows.length, unpriced: rows.filter((r) => r.pnl_rs == null).length });
     }
     const c15 = await up.index("minutes", 15, addDays(from, -40), to), c1 = await up.index("minutes", 1, from, to), daily = await up.index("days", 1, addDays(from, -15), to);
     const dailies = Object.fromEntries(daily.map((d) => [candleDate(d.t), d])), dd = Object.keys(dailies).sort();
