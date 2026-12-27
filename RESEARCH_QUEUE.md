@@ -311,3 +311,21 @@ Question: do the entry signals add anything, or would any entry on those days wi
 - **Test 2, same minute, coin-flip side:** the real entry minute, side by coin flip. Shows whether the direction is right. Same 95% bar.
 - **Test 3, DD Nifty only:** random time but always on the Supertrend's side: do RSI, R1/S1 and Bollinger add anything to the Supertrend?
 - Known limits: a random entry on a signal day also gets the bigger move that made it a signal day, so test 1 is a little hard on the setups; test 2 isn't affected. The real trades must first reproduce their stored P&L in the same code.
+
+**Results (27 Dec 2026): all three setups beat random entries.** All 569 real trades replayed to their stored P&L; 8 of about 4,550 random minutes had a missing option price. 1 lot, costs included.
+| | Trend Rider 60 | Range breakout | DD Nifty |
+|---|---|---|---|
+| Real total | +41,281 | +35,573 | +112,993 |
+| Test 1: random time and side, average total | −12,811 | −15,054 | −66,605 |
+| Test 1: random versions beaten (10,000) | 99.95% | 97.9% | 99.8% |
+| Random versions that still made a profit | 21% | 27% | 15% |
+| 2025 real / random | +8,573 / −5,515 | +9,867 / −12,212 | +2,564 / −35,283 |
+| 2026 real / random | +23,810 / −5,921 | +36,871 / −5,117 | +72,246 / −28,011 |
+| Test 2: same minute, coin-flip side, average total | +7,676 | −7,373 | −79,012 |
+| Test 2: versions beaten (10,000) | 98.8% | 97.5% | 99.6% |
+| Average within 60 min after the signal, same side (real entry, same trades) | −21 (+377) | −42 (+168) | +38 (+343) |
+- **Test 3, DD Nifty vs a random time on the Supertrend's side: not passed as written.** Average +114,691, DD beats only 50% of them. But entries before the signal come from days known only afterwards to have
+  broken out: they alone make +300,312 on 122 trades. Counting only entries after the signal (checked afterwards, not a rule set beforehand): −26,163 against the real +123,337 on the same 315 trades.
+  So the filters add nothing to timing inside a day chosen with hindsight; they do find the day. A fair test is Supertrend alone on every day with option prices (S1, not priced).
+- **Late entries lose the edge:** in all three, buying the same side at a random minute up to an hour after the signal makes about nothing.
+- Limits: the three were chosen from about 160 saved test versions on this same period, so beating random here is partly selection. Range breakout is the weakest pass. Only the paper trades from 28 Dec 2026 are new data.
