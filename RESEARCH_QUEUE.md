@@ -300,3 +300,14 @@ Same trades as BF_TR (154), cross-check on AF_TR (143); entries unchanged, 1 lot
 - From the first trading day after 26 Dec 2026, with the original rules: S4, strike nearest 1% of Nifty, out only on a Supertrend turn or at 15:15, **no ₹2,000 option stop** (owner). First trade of the day, 1 lot.
 - Code: `_shared/ddlive.ts`, `paper` action `dd` (15:37, retry 15:45), table `paper_dd`. No orders, no messages: one line in the 16:00 summary and a card in Reports → Trend.
 - Review after 40 trades (about 12 a month). The rules don't change before that.
+
+## Random-entry comparison (owner approved 27 Dec 2026) — rules fixed before testing
+Question: do the entry signals add anything, or would any entry on those days with the same exits have done as well? `_shared/rnd.ts`, `trbt` `{"set":"rnd"}`, tests rnd_TR / rnd_BF / rnd_DD. Backtest only.
+- **Setups:** Trend Rider 60 (`trc_C60`), range breakout with cap + emergency (`two_BF_CAPE`), DD Nifty S4, 1% strike, first of the day (`dd_S4_P1_N`, n = 0). Oct 2024 – 24 Dec 2026, 1 lot.
+- **Same as the real trade:** the day, number of trades, expiry, strike rule, SL distance in Nifty points, target multiple, trailing, time limit, option stops, slippage and charges.
+- **Random:** the entry minute (8 per real trade, evenly from the setup's own window: Trend Rider 09:30–14:44, range breakout 11:00–14:15, DD Nifty the 5-min closes 09:20–14:30) and the side
+  (each minute is priced as both CE and PE). DD Nifty's exit is the first Supertrend turn after entry, else 15:15, whichever side was bought.
+- **Test 1, random time and side (main):** 10,000 random versions of the whole period, one random draw per real trade. Pass = the real total beats at least 95% of them, and the real result is above the random average in both 2025 and 2026.
+- **Test 2, same minute, coin-flip side:** the real entry minute, side by coin flip. Shows whether the direction is right. Same 95% bar.
+- **Test 3, DD Nifty only:** random time but always on the Supertrend's side: do RSI, R1/S1 and Bollinger add anything to the Supertrend?
+- Known limits: a random entry on a signal day also gets the bigger move that made it a signal day, so test 1 is a little hard on the setups; test 2 isn't affected. The real trades must first reproduce their stored P&L in the same code.

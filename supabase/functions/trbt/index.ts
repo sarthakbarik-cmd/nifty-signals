@@ -16,6 +16,7 @@ import { brkDay } from "../_shared/brk.ts";
 import { brkInd } from "../_shared/brklive.ts";
 import { bars5m, ddDay, ddInd, type Step, strikeNear } from "../_shared/dd.ts";
 import { net, TWO, TWO_VARIANTS, twoSl } from "../_shared/twosl.ts";
+import { type Day, drawMinutes, rng, type Setup, trade } from "../_shared/rnd.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
@@ -152,6 +153,44 @@ Deno.serve(async (req) => {
       const del = await db.from("option_bt").delete().like("test", "obs\\_%").gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
       for (let k = 0; k < rows.length; k += 100) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 100)); if (ins.error) throw new Error(ins.error.message); }
       return json({ from, to, rows: rows.length });
+    }
+    // Random-entry comparison (27 Dec 2026, rules in _shared/rnd.ts and RESEARCH_QUEUE.md). One row per real trade: pnl_rs = the real trade replayed, extra = stored P&L, other side, random draws.
+    if (body.set === "rnd") {
+      const SET: Record<string, Setup> = { trc_C60: "TR", two_BF_CAPE: "BF", dd_S4_P1_N: "DD" };
+      const { data: tr, error } = await db.from("option_bt").select("test,date,expiry,side,entry_time,pnl_rs,extra").in("test", Object.keys(SET)).gte("date", from).lte("date", to).not("pnl_rs", "is", null).order("date").order("entry_time");
+      if (error) throw new Error(error.message);
+      const real = (tr ?? []).filter((t) => SET[t.test] !== "DD" || t.extra.n === 0), c1 = await up.index("minutes", 1, addDays(from, -21), to), b = bars5m(c1), x = ddInd(b);
+      const byDay = new Map<string, Candle[]>(), b5 = new Map<string, Day["b5"]>(), span = new Map<string, [string, string]>(), opt = new Map<string, Promise<Map<string, Candle[]>>>();
+      for (const c of c1) { const d = candleDate(c.t); if (d >= from) (byDay.get(d) ?? byDay.set(d, []).get(d)!).push(c); }
+      b.forEach((c, i) => { const d = candleDate(c.t); if (d >= from) (b5.get(d) ?? b5.set(d, []).get(d)!).push({ end: toMin(candleSlot(c.t)) + 5, dir: x.dir[i] }); });
+      for (const t of real) { const p = span.get(t.expiry); span.set(t.expiry, [p ? p[0] : t.date, t.date]); }
+      let calls = 0;
+      // one request per contract for all its days
+      const contract = (exp: string, strike: number, side: Side) => {
+        const id = `${exp}${strike}${side}`;
+        if (!opt.has(id)) opt.set(id, (async () => {
+          const out = new Map<string, Candle[]>(), key = await up.key(exp, strike, side); if (!key) return out;
+          const [a, z] = span.get(exp)!; calls++;
+          const raw = await up.get(up.expired.includes(exp) ? `/v2/expired-instruments/historical-candle/${enc(key)}/1minute/${z}/${a}` : `/v3/historical-candle/${enc(key)}/minutes/1/${z}/${a}`);
+          for (const c of up.candles(raw.data?.candles)) if (candleSlot(c.t) >= "09:15") { const d = candleDate(c.t); (out.get(d) ?? out.set(d, []).get(d)!).push(c); }
+          return out;
+        })());
+        return opt.get(id)!;
+      };
+      for (const t of real) {
+        const setup = SET[t.test], oneMin = byDay.get(t.date)!, R = Number(t.extra.R ?? 0), other: Side = t.side === "CE" ? "PE" : "CE", slot = String(t.entry_time).slice(0, 5);
+        const day: Day = { day: t.date, oneMin, b5: b5.get(t.date)!, load: async (k, s2) => (await contract(t.expiry, k, s2)).get(t.date) ?? [] };
+        const e = setup === "TR" ? Number(t.extra.trigger) : undefined, again = await trade(setup, day, slot, t.side, R, e), opp = await trade(setup, day, slot, other, R);
+        const draws: [string, number | null, number | null, number][] = []; // minute, CE, PE, Supertrend side
+        for (const m of drawMinutes(setup, rng(`${t.test}${t.date}${slot}`))) draws.push([m, await trade(setup, day, m, "CE", R), await trade(setup, day, m, "PE", R), day.b5.filter((q) => q.end <= toMin(m)).pop()?.dir ?? 0]);
+        rows.push({ test: `rnd_${setup}`, date: t.date, expiry: t.expiry, side: t.side, status: "RND", entry_time: slot, pnl_rs: again, extra: { stored: t.pnl_rs, opp, draws } });
+      }
+      const bad = rows.filter((r) => r.pnl_rs !== (r.extra as { stored: number }).stored).map((r) => [r.test, r.date, r.pnl_rs, (r.extra as { stored: number }).stored]);
+      if (!body.dry) {
+        const del = await db.from("option_bt").delete().like("test", "rnd\\_%").gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
+        for (let k = 0; k < rows.length; k += 200) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 200)); if (ins.error) throw new Error(ins.error.message); }
+      }
+      return json({ from, to, rows: rows.length, calls, different: bad.length, bad: bad.slice(0, 6), missing: rows.reduce((a, r) => a + (r.extra as { draws: unknown[][] }).draws.filter((q) => q[1] == null || q[2] == null).length, 0) });
     }
     // DD Nifty 4-indicator setup (26 Dec 2026, rules in _shared/dd.ts and RESEARCH_QUEUE.md). "steps" picks which steps to price. Rows dd_S<step>_<strike>_<N|C>.
     if (body.set === "dd") {
