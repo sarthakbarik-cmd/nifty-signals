@@ -347,3 +347,17 @@ Idea from 30 Dec 2026: Nifty broke PDH and R1 in the first hour, a 15-min candle
 - **Periods:** Nifty points Feb 2022 – 29 Dec 2026; real option prices Oct 2024 – 29 Dec 2026.
 - **Random check (main version):** same days, same exit and strike rule; 8 random 5-min closes 09:45–14:30, both sides (test 1), and the real minute with a coin-flip side (test 2).
 - **Pass bar:** profit in 2025 and in 2026, still positive without the 2 best trades, and at least 95% of random versions beaten. Under 30 trades a year = too few to decide, whatever the result.
+
+**Results (30 Dec 2026): fail, dropped.** 1 lot, costs included, Oct 2024 – 29 Dec 2026 (1 trade without option prices):
+| Version | Trades | Wins | Total ₹ | Oct–Dec 2024 | 2025 | 2026 | Worst run |
+|---|---|---|---|---|---|---|---|
+| **CL, ATM, no option stop (main)** | 89 | 35% | **−68,663** | −3,521 | −37,783 | −27,359 | −79,050 |
+| CL, ATM, ₹1,000 stop | 89 | 18% | −66,746 | −11,661 | −20,746 | −34,339 | −68,486 |
+| CL, ATM, ₹2,000 stop | 89 | 27% | −72,740 | −13,984 | −26,811 | −31,945 | −82,635 |
+| CL, 1% strike, no stop | 89 | 36% | −67,734 | −3,787 | −35,061 | −28,886 | −82,299 |
+| T (touch), ATM, no stop | 153 | 37% | −49,977 | −7,788 | −67,001 | +24,812 | −90,654 |
+| T, 1% strike, no stop | 153 | 39% | −40,935 | −5,617 | −68,195 | +32,877 | −92,900 |
+- All 12 versions lose. The main one beats only 2.9% of random entries on the same days (random average −23,684) and 9.7% with a coin-flip side: worse than random.
+- Nifty points a trade (CL): 2022 +14.1 · 2023 +19.4 · 2024 +5.9 · 2025 −14.1 · 2026 −3.5; all 217 trades +5.1, below the ~8 needed for option costs. Moves of 200+ points: 8 of 217 trades in five years (none in 2025).
+- 30 Dec 2026 itself (left out of the score): PE 10:45 at 25,368, held to 15:15, +308 points; 25350 PE 112.35 → 296.65. A rare day, not a repeatable pattern.
+- Side effect to know about: a failed deploy sent the first two requests to the old `trbt`, which recalculated the tra_ rows (Trend Rider round 2) for Nov and Dec 2026 with the same rules; tra_C60 Nov still equals trc_C60 (−138). `trbt` now refuses an unknown set.
