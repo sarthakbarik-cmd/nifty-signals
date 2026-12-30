@@ -370,3 +370,18 @@ Why: the room rule ("no level closer than 2× the risk") skipped 653 of 846 sign
 - **Periods:** Nifty points Feb 2022 – 29 Dec 2026; option prices Oct 2024 – 29 Dec 2026. 30 Dec 2026 is left out of the score (it prompted the test).
 - **Random check:** NR60_N and NRH_N against random minutes 09:30–14:44, both sides, same SL distance and exits (test 1), and the real minute with a coin-flip side (test 2).
 - **Pass bar:** profit in 2025 and in 2026, still positive without the 2 best trades, ≥ 95% of random versions beaten, and a better total than C60 with a worst run no more than twice C60's.
+
+**Results (30 Dec 2026): fail. The room rule stays; Trend Rider is unchanged.** 1 lot, costs included, Oct 2024 – 29 Dec 2026:
+| Version | Trades | Wins | Total ₹ | Oct–Dec 2024 | 2025 | 2026 | Without best 2 | Worst run |
+|---|---|---|---|---|---|---|---|---|
+| **C60 (today's rules; equals trc_C60)** | 91 | 55% | **+41,281** | +8,898 | +8,573 | +23,810 | +30,479 | −14,968 |
+| CH (room rule, held) | 90 | 40% | +21,492 | +11,426 | +7,226 | +2,840 | −1,719 | −14,166 |
+| NR60 (no room rule, 60 min) | 374 | 44% | +21,042 | +16,535 | −12,739 | +17,246 | +9,972 | −24,237 |
+| NR60, ₹1,000 / ₹2,000 option stop | 374 | 38 / 44% | −6,293 / +12,622 | | −28,782 / −18,480 | +6,971 / +14,252 | −17,363 / +1,552 | −41,016 / −28,393 |
+| NRH (no room rule, held) | 344 | 35% | +33,278 | +7,401 | −27,282 | +53,159 | +1,708 | −43,829 |
+| NRH, ₹1,000 / ₹2,000 option stop | 344 | 28 / 34% | +26,910 / +40,979 | | −21,902 / −19,246 | +46,656 / +53,421 | −4,660 / +9,409 | −39,308 / −40,573 |
+- Against the pass bar: every version without the room rule loses in 2025, and none beats C60's total.
+- Signals the room rule blocks: 306 trades over 60 min = −15,630 (−51 each); held = 279 trades, +20,749 (2025 −25,876, 2026 +48,630).
+- Nifty points 2022–2026: C60 +1,507 (7.5 a trade), CH +2,371 (11.8), NR60 +2,608 (3.2), NRH +6,728 (8.9; positive every year). The points edge of NRH does not survive option costs: +13.5 points a trade in the option period = +₹97.
+- Random check, 25 of 27 months (Oct and Nov 2024 stopped at the Upstox request limit twice): NR60 beats 99.3% of random entries and 86.5% of coin-flip sides; NRH 99.3% and 86.2%. So the direction test is below 95% for both.
+- 30 Dec 2026 (left out of the score): without the room rule PE 12:16 at 25,212; 60-min version hit the target, +102 points; held to 15:15, +152 points, 25200 PE 124.35 → 196.90, about +₹4,650 before charges. C60: no trade.
