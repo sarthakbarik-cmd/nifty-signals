@@ -361,3 +361,12 @@ Idea from 30 Dec 2026: Nifty broke PDH and R1 in the first hour, a 15-min candle
 - Nifty points a trade (CL): 2022 +14.1 · 2023 +19.4 · 2024 +5.9 · 2025 −14.1 · 2026 −3.5; all 217 trades +5.1, below the ~8 needed for option costs. Moves of 200+ points: 8 of 217 trades in five years (none in 2025).
 - 30 Dec 2026 itself (left out of the score): PE 10:45 at 25,368, held to 15:15, +308 points; 25350 PE 112.35 → 296.65. A rare day, not a repeatable pattern.
 - Side effect to know about: a failed deploy sent the first two requests to the old `trbt`, which recalculated the tra_ rows (Trend Rider round 2) for Nov and Dec 2026 with the same rules; tra_C60 Nov still equals trc_C60 (−138). `trbt` now refuses an unknown set.
+
+## Trend Rider without the room rule (owner approved 30 Dec 2026) — rules fixed before testing
+Why: the room rule ("no level closer than 2× the risk") skipped 653 of 846 signals in 2025–2026, among them 15 Sep, 20 Nov and 30 Dec 2026. `_shared/trn.ts`, `trbt` `{"set":"trn"}`, tests trn_*.
+- **Unchanged in all versions:** Trend Rider's signal (15-min EMA20/50 trend, CPR side, pullback, confirmation candle, trigger ±5), 1 × ATR(14) stop, 09:30–14:30, max 2 trades a day, never two at once, ATM weekly option, real charges, ±0.5 pt slippage.
+- **Two changes, tested apart and together:** room rule on (C) or off (NR) · exit after 60 min or at the 2R target (60), or held (H): no target and no time limit, out at the stop, when a closed 5-min candle turns the Supertrend(10,3) against the trade, or at 15:15. If the Supertrend is against the trade at entry, only a later turn from the trade's side counts.
+- **Versions:** C60 (today's rules, must equal trc_C60) · NR60 · CH · NRH. Option stops for NR60 and NRH: N none · S1 out at a net loss ≥ ₹1,000 (the guard's per-trade stop) · S2 ≥ ₹2,000, both on the option's 1-min close.
+- **Periods:** Nifty points Feb 2022 – 29 Dec 2026; option prices Oct 2024 – 29 Dec 2026. 30 Dec 2026 is left out of the score (it prompted the test).
+- **Random check:** NR60_N and NRH_N against random minutes 09:30–14:44, both sides, same SL distance and exits (test 1), and the real minute with a coin-flip side (test 2).
+- **Pass bar:** profit in 2025 and in 2026, still positive without the 2 best trades, ≥ 95% of random versions beaten, and a better total than C60 with a worst run no more than twice C60's.

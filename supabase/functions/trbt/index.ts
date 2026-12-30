@@ -17,6 +17,7 @@ import { brkInd } from "../_shared/brklive.ts";
 import { bars5m, ddDay, ddInd, type Step, strikeNear } from "../_shared/dd.ts";
 import { net, TWO, TWO_VARIANTS, twoSl } from "../_shared/twosl.ts";
 import { fboDay } from "../_shared/fbo.ts";
+import { TRN, trnDay } from "../_shared/trn.ts";
 import { type Day, drawMinutes, rng, type Setup, trade } from "../_shared/rnd.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
@@ -114,7 +115,7 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to);
   // an unknown set must never fall through to the Round 2 run, which rewrites tra_ rows (happened 30 Dec 2026 on a failed deploy)
-  if (!["a", "c60", "brk", "two", "obs", "dd", "rnd", "fbo"].includes(body.set)) return json({ error: `unknown set: ${body.set ?? "none"} (Round 2 is "a")` }, 400);
+  if (!["a", "c60", "brk", "two", "obs", "dd", "rnd", "fbo", "trn"].includes(body.set)) return json({ error: `unknown set: ${body.set ?? "none"} (Round 2 is "a")` }, 400);
   const VARIANTS = body.set === "c60" ? ROUND3 : ROUND2, PREFIX = body.set === "brk" ? "brk_" : body.set === "c60" ? "trc_" : "tra_";
   // Two-chart stop (26 Dec 2026): replays the stored obs_ paths, no Upstox calls. Rows two_BF_* / two_AF_*.
   if (body.set === "two") {
@@ -157,6 +158,33 @@ Deno.serve(async (req) => {
       for (let k = 0; k < rows.length; k += 100) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 100)); if (ins.error) throw new Error(ins.error.message); }
       return json({ from, to, rows: rows.length });
     }
+    // Trend Rider with / without the room rule (30 Dec 2026, rules in _shared/trn.ts and RESEARCH_QUEUE.md). Rows trn_<C60|NR60|CH|NRH>_<N|S1|S2>.
+    if (body.set === "trn") {
+      const [c15, c1, daily] = [await up.index("minutes", 15, addDays(from, -40), to), await up.index("minutes", 1, addDays(from, -21), to), await up.index("days", 1, addDays(from, -15), to)];
+      const cl = c15.map((c) => c.c), e20 = ema(cl, s.ema_fast), e50 = ema(cl, s.ema_slow), atr = atrSeries(c15), b = bars5m(c1), x = ddInd(b);
+      const byDay = new Map<string, Candle[]>(), b5 = new Map<string, Day["b5"]>(), idx = new Map<string, number[]>();
+      for (const c of c1) { const d = candleDate(c.t); if (d >= from) (byDay.get(d) ?? byDay.set(d, []).get(d)!).push(c); }
+      b.forEach((c, i) => { const d = candleDate(c.t); if (d >= from) (b5.get(d) ?? b5.set(d, []).get(d)!).push({ end: toMin(candleSlot(c.t)) + 5, dir: x.dir[i] }); });
+      c15.forEach((c, i) => { const d = candleDate(c.t); if (d >= from) (idx.get(d) ?? idx.set(d, []).get(d)!).push(i); });
+      for (const [day, oneMin] of byDay) {
+        const prev = daily.filter((d) => candleDate(d.t) < day).pop(), exp0 = pickExpiry(day, up.expiries, prevTrading), exp = exp0 && exp0 <= addDays(day, 16) ? exp0 : null; if (!prev) continue;
+        const lv = { ...computeLevels(prev, s.no_trade_band), based_on: candleDate(prev.t) };
+        for (const v of TRN) for (const t of trnDay({ c15, idxs: idx.get(day) ?? [], e20, e50, atr, lv, s, oneMin, b5: b5.get(day) ?? [] }, v)) {
+          const strike = atmStrike(t.trigger), key = exp ? await up.key(exp, strike, t.side) : null, oc = key ? await up.opt(key, day, exp!) : [], end = t.exit >= "15:15" ? "15:14" : t.exit, oIn = closeAt(oc, day, t.entry), oOut = closeAt(oc, day, end);
+          for (const cap of v.room ? [0] : [0, 1000, 2000]) {
+            const row = { test: `trn_${v.name}_${cap ? `S${cap / 1000}` : "N"}`, date: day, expiry: exp, side: t.side, status: t.status, entry_time: t.entry, exit_day: day, exit_time: t.exit, legs: { strike, key },
+              extra: { b_time: t.b_time, trigger: t.trigger, sl: t.sl, target: t.target, R: t.R, pts: r2(t.pts) } };
+            if (oIn == null || oOut == null) { rows.push({ ...row, reason: "no option prices" }); continue; }
+            const inP = oIn + 0.5, sell = (q: number) => Math.max(0.05, q - 0.5); let out = oOut;
+            if (cap) for (const c of oc) { const m = candleSlot(c.t); if (m > t.entry && m < end && net(inP, sell(c.c)) <= -cap) { out = c.c; row.status = "CAP"; row.exit_time = m; break; } }
+            rows.push({ ...row, entry_value: r2(inP), exit_value: r2(sell(out)), pnl_rs: Math.round(net(inP, sell(out))) });
+          }
+        }
+      }
+      const del = await db.from("option_bt").delete().like("test", "trn\\_%").gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
+      for (let k = 0; k < rows.length; k += 200) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 200)); if (ins.error) throw new Error(ins.error.message); }
+      return json({ from, to, rows: rows.length, unpriced: rows.filter((r) => r.pnl_rs == null).length });
+    }
     // Failed breakout (30 Dec 2026, rules in _shared/fbo.ts and RESEARCH_QUEUE.md). Rows fbo_<CL|T>_<ATM|P1>_<N|S1|S2>; fbo_CL_ATM_N also carries the random draws.
     if (body.set === "fbo") {
       const c1 = await up.index("minutes", 1, addDays(from, -21), to), daily = await up.index("days", 1, addDays(from, -15), to), b = bars5m(c1), x = ddInd(b);
@@ -197,7 +225,9 @@ Deno.serve(async (req) => {
     }
     // Random-entry comparison (27 Dec 2026, rules in _shared/rnd.ts and RESEARCH_QUEUE.md). One row per real trade: pnl_rs = the real trade replayed, extra = stored P&L, other side, random draws.
     if (body.set === "rnd") {
-      const SET: Record<string, Setup> = { trc_C60: "TR", two_BF_CAPE: "BF", dd_S4_P1_N: "DD" };
+      const TRN_SET = body.of === "trn"; // {"of":"trn"} = the two Trend Rider versions without the room rule → rnd_NR60 / rnd_NRH
+      const SET: Record<string, Setup> = TRN_SET ? { trn_NR60_N: "TR", trn_NRH_N: "TH" } : { trc_C60: "TR", two_BF_CAPE: "BF", dd_S4_P1_N: "DD" };
+      const label = (test: string) => TRN_SET ? test.split("_")[1] : SET[test];
       const { data: tr, error } = await db.from("option_bt").select("test,date,expiry,side,entry_time,pnl_rs,extra").in("test", Object.keys(SET)).gte("date", from).lte("date", to).not("pnl_rs", "is", null).order("date").order("entry_time");
       if (error) throw new Error(error.message);
       const real = (tr ?? []).filter((t) => SET[t.test] !== "DD" || t.extra.n === 0), c1 = await up.index("minutes", 1, addDays(from, -21), to), b = bars5m(c1), x = ddInd(b);
@@ -221,14 +251,14 @@ Deno.serve(async (req) => {
       for (const t of real) {
         const setup = SET[t.test], oneMin = byDay.get(t.date)!, R = Number(t.extra.R ?? 0), other: Side = t.side === "CE" ? "PE" : "CE", slot = String(t.entry_time).slice(0, 5);
         const day: Day = { day: t.date, oneMin, b5: b5.get(t.date)!, load: async (k, s2) => (await contract(t.expiry, k, s2)).get(t.date) ?? [] };
-        const e = setup === "TR" ? Number(t.extra.trigger) : undefined, again = await trade(setup, day, slot, t.side, R, e), opp = await trade(setup, day, slot, other, R);
+        const e = setup === "TR" || setup === "TH" ? Number(t.extra.trigger) : undefined, again = await trade(setup, day, slot, t.side, R, e), opp = await trade(setup, day, slot, other, R);
         const draws: [string, number | null, number | null, number][] = []; // minute, CE, PE, Supertrend side
         for (const m of drawMinutes(setup, rng(`${t.test}${t.date}${slot}`))) draws.push([m, await trade(setup, day, m, "CE", R), await trade(setup, day, m, "PE", R), day.b5.filter((q) => q.end <= toMin(m)).pop()?.dir ?? 0]);
-        rows.push({ test: `rnd_${setup}`, date: t.date, expiry: t.expiry, side: t.side, status: "RND", entry_time: slot, pnl_rs: again, extra: { stored: t.pnl_rs, opp, draws } });
+        rows.push({ test: `rnd_${label(t.test)}`, date: t.date, expiry: t.expiry, side: t.side, status: "RND", entry_time: slot, pnl_rs: again, extra: { stored: t.pnl_rs, opp, draws } });
       }
       const bad = rows.filter((r) => r.pnl_rs !== (r.extra as { stored: number }).stored).map((r) => [r.test, r.date, r.pnl_rs, (r.extra as { stored: number }).stored]);
       if (!body.dry) {
-        const del = await db.from("option_bt").delete().like("test", "rnd\\_%").gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
+        const del = await db.from("option_bt").delete().in("test", Object.keys(SET).map((k) => `rnd_${label(k)}`)).gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
         for (let k = 0; k < rows.length; k += 200) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 200)); if (ins.error) throw new Error(ins.error.message); }
       }
       return json({ from, to, rows: rows.length, calls, different: bad.length, bad: bad.slice(0, 6), missing: rows.reduce((a, r) => a + (r.extra as { draws: unknown[][] }).draws.filter((q) => q[1] == null || q[2] == null).length, 0) });
