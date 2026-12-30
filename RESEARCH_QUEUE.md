@@ -329,3 +329,10 @@ Question: do the entry signals add anything, or would any entry on those days wi
   So the filters add nothing to timing inside a day chosen with hindsight; they do find the day. A fair test is Supertrend alone on every day with option prices (S1, not priced).
 - **Late entries lose the edge:** in all three, buying the same side at a random minute up to an hour after the signal makes about nothing.
 - Limits: the three were chosen from about 160 saved test versions on this same period, so beating random here is partly selection. Range breakout is the weakest pass. Only the paper trades from 28 Dec 2026 are new data.
+
+## PARKED (owner 30 Dec 2026): protect the day's profit from +₹500 — discuss another day, nothing changed
+- December so far: 16 days touched +₹500, 7 of them ended in loss (−₹10,564 together). Actual total before 30 Dec: +₹277.
+- **A, live profit:** best ≥ ₹500 → exit all + lock at half of the day's best; the present 70% rule from ₹1,500. Estimate about +₹8,100; saves all 7 days, cuts 5 good ones (9 Dec 2,525 → ~420, 28 Dec 1,277 → ~250).
+- **B, booked profit only:** closed trades ≥ ₹500 → later trades can't take the day below half of it. Estimate about +₹4,100; saves 3 days, cuts none.
+- Estimates from 1-min candles and the guard's recorded best, before extra slippage. ₹500 = ~8 premium points at 1 lot, under 3 at 3 lots.
+- **Fix first:** with "Profit protection starts at" below ₹1,000 the fixed ₹1,000 floor (`protect.ts` floorFor) makes the guard exit and lock at once; raising it again waits until the 1st.
