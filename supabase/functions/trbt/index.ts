@@ -113,6 +113,8 @@ Deno.serve(async (req) => {
   if (!okSecret) return json({ error: "not allowed" }, 401);
   const body = await req.json().catch(() => ({})) as Record<string, any>;
   const from = String(body.from), to = String(body.to);
+  // an unknown set must never fall through to the Round 2 run, which rewrites tra_ rows (happened 30 Dec 2026 on a failed deploy)
+  if (!["a", "c60", "brk", "two", "obs", "dd", "rnd", "fbo"].includes(body.set)) return json({ error: `unknown set: ${body.set ?? "none"} (Round 2 is "a")` }, 400);
   const VARIANTS = body.set === "c60" ? ROUND3 : ROUND2, PREFIX = body.set === "brk" ? "brk_" : body.set === "c60" ? "trc_" : "tra_";
   // Two-chart stop (26 Dec 2026): replays the stored obs_ paths, no Upstox calls. Rows two_BF_* / two_AF_*.
   if (body.set === "two") {
