@@ -8,7 +8,7 @@ import { candleSlot } from "./time.ts";
 import { simulateHold } from "./trv2.ts";
 import { net, type PathMin, TWO, twoSl } from "./twosl.ts";
 
-export type Setup = "TR" | "BF" | "DD";
+export type Setup = "TR" | "BF" | "DD" | "FB"; // FB = failed breakout (30 Dec 2026): DD's exit, ATM strike
 export const DRAWS = 8;
 const mins = (s: string) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
 /** Seeded generator, so a re-run gives the same draws. */
@@ -18,7 +18,7 @@ export function rng(seed: string): () => number {
 }
 /** `n` different entry minutes from the setup's window. */
 export function drawMinutes(setup: Setup, r: () => number, n = DRAWS): string[] {
-  const [a, b, step] = setup === "TR" ? [570, 884, 1] : setup === "BF" ? [660, 855, 1] : [560, 870, 5], out = new Set<number>();
+  const [a, b, step] = setup === "TR" ? [570, 884, 1] : setup === "BF" ? [660, 855, 1] : setup === "FB" ? [585, 870, 5] : [560, 870, 5], out = new Set<number>();
   while (out.size < n) out.add(a + step * Math.floor(r() * ((b - a) / step + 1)));
   return [...out].sort((x, y) => x - y).map(hm);
 }
@@ -27,10 +27,10 @@ export interface Day { day: string; oneMin: Candle[]; b5: { end: number; dir: nu
 export async function trade(setup: Setup, d: Day, slot: string, side: Side, R: number, entry?: number): Promise<number | null> {
   const k = d.oneMin.find((c) => candleSlot(c.t) === slot); if (!k) return null;
   const dir = side === "CE" ? 1 : -1, e = entry ?? k.o;
-  if (setup === "DD") {
+  if (setup === "DD" || setup === "FB") {
     const i = d.b5.findIndex((b) => b.end === mins(slot)); if (i < 0) return null;
     const q = d.b5.findIndex((b, j) => j > i && b.end < 915 && b.dir !== d.b5[i].dir), exit = q < 0 ? "15:14" : hm(d.b5[q].end);
-    const strike = await strikeNear(atmStrike(e), side, e / 100, async (s) => closeAt(await d.load(s, side), d.day, hm(mins(slot) - 1))); if (strike == null) return null;
+    const strike = setup === "FB" ? atmStrike(e) : await strikeNear(atmStrike(e), side, e / 100, async (s) => closeAt(await d.load(s, side), d.day, hm(mins(slot) - 1))); if (strike == null) return null;
     const oc = await d.load(strike, side), a = closeAt(oc, d.day, slot), z = closeAt(oc, d.day, exit);
     return a == null || z == null ? null : Math.round(net(a + TWO.slip, Math.max(0.05, z - TWO.slip)));
   }

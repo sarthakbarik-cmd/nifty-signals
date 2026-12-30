@@ -16,6 +16,7 @@ import { brkDay } from "../_shared/brk.ts";
 import { brkInd } from "../_shared/brklive.ts";
 import { bars5m, ddDay, ddInd, type Step, strikeNear } from "../_shared/dd.ts";
 import { net, TWO, TWO_VARIANTS, twoSl } from "../_shared/twosl.ts";
+import { fboDay } from "../_shared/fbo.ts";
 import { type Day, drawMinutes, rng, type Setup, trade } from "../_shared/rnd.ts";
 import { researchToken } from "../_shared/research_token.ts";
 
@@ -153,6 +154,44 @@ Deno.serve(async (req) => {
       const del = await db.from("option_bt").delete().like("test", "obs\\_%").gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
       for (let k = 0; k < rows.length; k += 100) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 100)); if (ins.error) throw new Error(ins.error.message); }
       return json({ from, to, rows: rows.length });
+    }
+    // Failed breakout (30 Dec 2026, rules in _shared/fbo.ts and RESEARCH_QUEUE.md). Rows fbo_<CL|T>_<ATM|P1>_<N|S1|S2>; fbo_CL_ATM_N also carries the random draws.
+    if (body.set === "fbo") {
+      const c1 = await up.index("minutes", 1, addDays(from, -21), to), daily = await up.index("days", 1, addDays(from, -15), to), b = bars5m(c1), x = ddInd(b);
+      const byDay = new Map<string, Candle[]>(), idx = new Map<string, number[]>();
+      for (const c of c1) { const d = candleDate(c.t); if (d >= from) (byDay.get(d) ?? byDay.set(d, []).get(d)!).push(c); }
+      b.forEach((c, i) => { const d = candleDate(c.t); if (d >= from) (idx.get(d) ?? idx.set(d, []).get(d)!).push(i); });
+      for (const [day, ix] of idx) {
+        const prev = daily.filter((d) => candleDate(d.t) < day).pop(), exp0 = pickExpiry(day, up.expiries, prevTrading), exp = exp0 && exp0 <= addDays(day, 16) ? exp0 : null; if (!prev) continue;
+        const lv = computeLevels(prev, s.no_trade_band), oneMin = byDay.get(day)!;
+        const load = async (strike: number, side: Side) => { const key = exp ? await up.key(exp, strike, side) : null; return key ? (await up.opt(key, day, exp!)).filter((c) => candleSlot(c.t) >= "09:15") : []; };
+        for (const touch of [false, true]) {
+          const t = fboDay(b, ix, x, lv, oneMin, touch); if (!t) continue;
+          const atm = atmStrike(t.entry), before = `${pad(Math.floor((toMin(t.entry_time) - 1) / 60))}:${pad((toMin(t.entry_time) - 1) % 60)}`, end = t.exit_time >= "15:15" ? "15:14" : t.exit_time;
+          for (const [tag, strike] of [["ATM", atm], ["P1", await strikeNear(atm, t.side, t.entry / 100, async (k) => closeAt(await load(k, t.side), day, before))]] as [string, number | null][]) {
+            const oc = strike == null ? [] : await load(strike, t.side), oIn = closeAt(oc, day, t.entry_time), oOut = closeAt(oc, day, end);
+            for (const cap of [0, 1000, 2000]) {
+              const row = { test: `fbo_${touch ? "T" : "CL"}_${tag}_${cap ? `S${cap / 1000}` : "N"}`, date: day, expiry: exp, side: t.side, status: t.status as string, entry_time: t.entry_time, exit_day: day, exit_time: t.exit_time, legs: { strike },
+                extra: { break: t.break_time, fail: t.fail_time, entry: t.entry, exit: t.exit, pts: r2(t.pts), dist: r2(t.dist) } as Record<string, unknown> };
+              if (oIn == null || oOut == null) { rows.push({ ...row, reason: "no option prices" }); continue; }
+              const inP = oIn + 1, sell = (v: number) => Math.max(0.05, v - 1); let out = oOut;
+              if (cap) for (const c of oc) { const m = candleSlot(c.t); if (m > t.entry_time && m < end && net(inP, sell(c.c)) <= -cap) { out = c.c; row.status = "CAP"; row.exit_time = m; break; } }
+              if (!touch && tag === "ATM" && !cap && body.random !== false) {
+                const d: Day = { day, oneMin, b5: ix.map((i) => ({ end: toMin(candleSlot(b[i].t)) + 5, dir: x.dir[i] })), load }, draws: unknown[] = [];
+                for (const m of drawMinutes("FB", rng(`fbo${day}`))) draws.push([m, await trade("FB", d, m, "CE", 0), await trade("FB", d, m, "PE", 0), d.b5.find((q) => q.end === toMin(m))?.dir ?? 0]);
+                row.extra = { ...row.extra, again: await trade("FB", d, t.entry_time, t.side, 0), opp: await trade("FB", d, t.entry_time, t.side === "CE" ? "PE" : "CE", 0), draws };
+              }
+              rows.push({ ...row, entry_value: r2(inP), exit_value: r2(sell(out)), pnl_rs: Math.round(net(inP, sell(out))) });
+            }
+          }
+        }
+      }
+      if (!body.dry) {
+        const del = await db.from("option_bt").delete().like("test", "fbo\\_%").gte("date", from).lte("date", to); if (del.error) throw new Error(del.error.message);
+        for (let k = 0; k < rows.length; k += 200) { const ins = await db.from("option_bt").insert(rows.slice(k, k + 200)); if (ins.error) throw new Error(ins.error.message); }
+      }
+      const main = rows.filter((r) => r.test === "fbo_CL_ATM_N");
+      return json({ from, to, rows: rows.length, main: main.length, unpriced: rows.filter((r) => r.pnl_rs == null).length, different: main.filter((r) => r.pnl_rs != null && (r.extra as { again?: number }).again !== r.pnl_rs).length, ...(body.dry ? { sample: main.map((r) => [r.date, r.side, r.entry_time, r.pnl_rs]) } : {}) });
     }
     // Random-entry comparison (27 Dec 2026, rules in _shared/rnd.ts and RESEARCH_QUEUE.md). One row per real trade: pnl_rs = the real trade replayed, extra = stored P&L, other side, random draws.
     if (body.set === "rnd") {

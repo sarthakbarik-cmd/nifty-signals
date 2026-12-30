@@ -336,3 +336,14 @@ Question: do the entry signals add anything, or would any entry on those days wi
 - **B, booked profit only:** closed trades ≥ ₹500 → later trades can't take the day below half of it. Estimate about +₹4,100; saves 3 days, cuts none.
 - Estimates from 1-min candles and the guard's recorded best, before extra slippage. ₹500 = ~8 premium points at 1 lot, under 3 at 3 lots.
 - **Fix first:** with "Profit protection starts at" below ₹1,000 the fixed ₹1,000 floor (`protect.ts` floorFor) makes the guard exit and lock at once; raising it again waits until the 1st.
+
+## Failed breakout (owner approved the backtest 30 Dec 2026) — rules fixed before testing
+Idea from 30 Dec 2026: Nifty broke PDH and R1 in the first hour, a 15-min candle closed back below both at 10:30, then fell about 470 points from the high. That day made the rules, so it is **left out of the score**. `_shared/fbo.ts`, `trbt` `{"set":"fbo"}`, tests fbo_*.
+- **Break:** a 15-min candle closing by 11:00 **closes** above both PDH and R1 (T version: only trades above both). Mirror: below both PDL and S1.
+- **Failure:** a later 15-min candle closes back below both (above both PDL and S1). A new 15-min close beyond both levels cancels it; it can fail again.
+- **Entry:** the first closed 5-min candle from the failure on, up to 14:30, with the 5-min Supertrend(10,3) on the reversal's side; filled in the next minute. PE after a failed up-break, CE after a failed down-break.
+- **Exit:** a 5-min close that turns the Supertrend, else 15:15. One trade a day, the first. 1 lot, weekly expiry (next week's on expiry day and the day before), ±1 pt slippage, real charges.
+- **Versions:** CL (close, main) and T (touch) · ATM (main) and P1 (premium nearest 1% of Nifty) · N no option stop · S1 out when the option's 1-min close is a net loss ≥ ₹1,000 (the guard's per-trade stop) · S2 the same at ₹2,000.
+- **Periods:** Nifty points Feb 2022 – 29 Dec 2026; real option prices Oct 2024 – 29 Dec 2026.
+- **Random check (main version):** same days, same exit and strike rule; 8 random 5-min closes 09:45–14:30, both sides (test 1), and the real minute with a coin-flip side (test 2).
+- **Pass bar:** profit in 2025 and in 2026, still positive without the 2 best trades, and at least 95% of random versions beaten. Under 30 trades a year = too few to decide, whatever the result.
